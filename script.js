@@ -1013,7 +1013,7 @@ function renderHand() {
   if (!m || !m.cards.length) { $('hand').innerHTML = '<div class="empty">No cards in hand.</div>'; return; }
   $('hand').innerHTML = m.cards.map((id, i) => {
     const c = CARDS[id];
-    return `<button class="card" data-card="$5025241039" ${canUse ? '' : 'disabled'}>
+    return `<button class="card" data-card="${id}" ${canUse ? '' : 'disabled'}>
       <span class="ic">${c.icon}</span><b>${esc(c.name)}</b><small>${esc(c.desc)}</small>
       <span class="tm">${c.timing === 'before' ? 'before your move' : 'after your move'}</span></button>`;
   }).join('');
