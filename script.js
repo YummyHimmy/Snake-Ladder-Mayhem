@@ -3,7 +3,7 @@
 /* =====================================================================
    SNAKE, LADDER, n MAYHEM
    Section 1: constants + host-authoritative game engine (no DOM)
-   Section 2: PeerJS networking (host <-> clients)
+   Section 2: DB relay networking via relay.php (host <-> clients)
    Section 3: UI
    ===================================================================== */
 
@@ -482,19 +482,36 @@ class Game {
 //#ENGINE_END
 
 /* =====================================================================
-   SECTION 2: PeerJS NETWORKING
+   SECTION 2: DB RELAY NETWORKING (relay.php + GameDB, polling; no WebRTC)
    Topology: star. The host's browser runs `Game` (authoritative). Clients only send
    intents; the host validates every one (right turn? card in hand? legal target?).
-     client -> host : {t:'HELLO',name} | {t:'ROLL'} | {t:'USE_CARD',cardId,target?,tile?} | {t:'END_CARD_PHASE'}
+   Messages travel through the database (relay.php), and everyone polls for new ones.
+     client -> host : {t:'HELLO',name} | {t:'PING'} | {t:'BYE'} | {t:'ROLL'} |
+                      {t:'USE_CARD',cardId,target?,tile?} | {t:'END_CARD_PHASE'}
      host -> client : {t:'WELCOME',you} | {t:'EVENT',seq,type,payload,state} | {t:'REJECT',reason} | {t:'ERROR',msg}
    Every EVENT carries a full state snapshot (the state is tiny), filtered per player so
    other players' hands stay hidden. Clients drop events with seq <= lastSeq.
+   Each client has a secret random id; the host addresses messages to it, so a client
+   only ever receives its own (hand-filtered) view.
    ===================================================================== */
-const PEER_PREFIX = 'snm-mayhem-';
+const RELAY_URL = 'relay.php';
+const POLL_HOST_MS = 600;          // host polls for player intents
+const POLL_CLIENT_MS = 1000;       // clients poll for events
+const POLL_BURST_MS = 450;         // faster polling for a few seconds after a client acts
+const POLL_HIDDEN_MS = 3000;       // clients in a background tab
+const PING_MS = 6000;              // client keep-alive
+const CLIENT_TIMEOUT_MS = 22000;   // host: no message from a client for this long -> bot takes over
+const HOST_DEAD_MS = 25000;        // client: host silent for this long -> leave
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const makeCode = () => Array.from({ length: 5 }, () => ALPHA[rand(ALPHA.length)]).join('');
+const randHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
 
-const Net = { peer: null, conn: null, conns: new Map(), isHost: false, myId: null, code: null, lastSeq: 0, left: false };
+const Net = {
+  sess: 0, isHost: false, myId: null, code: null, lastSeq: 0, left: false,
+  cid: null, token: null, since: 0, pollT: null, polling: false, errCount: 0, burstUntil: 0,
+  outQ: Promise.resolve(), clients: new Map(), seen: new Set(),
+  pingT: null, watchT: null, joinT: null, welcomed: false, lastAlive: 0, lastPollOk: 0, lastToast: 0
+};
 let game = null;                 // only exists on the host
 
 function viewFor(st, pid) {      // hide other players' hand contents
@@ -502,58 +519,154 @@ function viewFor(st, pid) {      // hide other players' hand contents
   v.players.forEach(p => { if (p.id !== pid) p.cards = p.cards.map(() => '?'); });
   return v;
 }
-function destroyNet() {
-  Net.left = true;
-  try { Net.conns.forEach(c => c.close()); } catch (e) {}
-  try { Net.conn && Net.conn.close(); } catch (e) {}
-  try { Net.peer && Net.peer.destroy(); } catch (e) {}
-  if (game) { clearTimeout(game.timer); game.hooks = { emit() {} }; }
-  Net.peer = null; Net.conn = null; Net.conns = new Map(); Net.isHost = false; Net.myId = null; game = null; Net.lastSeq = 0;
+
+async function relay(body, keepalive) {
+  const res = await fetch(RELAY_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keepalive
+  });
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) { const err = new Error((data && data.error) || ('HTTP ' + res.status)); err.status = res.status; throw err; }
+  if (!data) throw new Error('Bad server response');
+  return data;
 }
 
+function destroyNet() {
+  const wasHost = Net.isHost, code = Net.code, token = Net.token, cid = Net.cid, welcomed = Net.welcomed;
+  Net.left = true;
+  clearTimeout(Net.pollT); clearInterval(Net.pingT); clearInterval(Net.watchT); clearTimeout(Net.joinT);
+  if (code) {   // best-effort goodbye (keepalive lets it finish even while the page unloads)
+    if (wasHost && token) relay({ action: 'close', room: code, token }, true).catch(() => {});
+    else if (cid && welcomed) relay({ action: 'send', room: code, from: cid, body: JSON.stringify({ t: 'BYE' }) }, true).catch(() => {});
+  }
+  if (game) { clearTimeout(game.timer); game.hooks = { emit() {} }; }
+  Net.sess++;
+  Object.assign(Net, {
+    isHost: false, myId: null, code: null, lastSeq: 0, cid: null, token: null, since: 0, pollT: null, polling: false,
+    errCount: 0, burstUntil: 0, outQ: Promise.resolve(), clients: new Map(), seen: new Set(),
+    pingT: null, watchT: null, joinT: null, welcomed: false
+  });
+  game = null;
+}
+function failNet(text) { if (Net.left) return; menuError(text); backToMenu(); }
+
+/* ---------- outgoing queue (one request in flight, so messages keep their order) ---------- */
+function enqueue(job) {
+  const sess = Net.sess;
+  Net.outQ = Net.outQ
+    .then(() => (sess === Net.sess ? job().catch(() => job()) : null))   // one retry
+    .catch(() => {
+      if (sess !== Net.sess || Date.now() - Net.lastToast < 5000) return;
+      Net.lastToast = Date.now(); toast('Connection problem… retrying');
+    });
+}
+function sendFromHost(msgs) {                       // msgs: [{to, body}]
+  const room = Net.code, token = Net.token;
+  for (let i = 0; i < msgs.length; i += 10) {
+    const chunk = msgs.slice(i, i + 10);
+    enqueue(() => relay({ action: 'send', room, token, msgs: chunk }));
+  }
+}
+function sendToHost(msg) {
+  const room = Net.code, from = Net.cid, body = JSON.stringify(msg), sess = Net.sess;
+  enqueue(() => relay({ action: 'send', room, from, body }));
+  Net.burstUntil = Date.now() + 2500;               // expect a reply soon: poll faster for a moment
+  if (!Net.polling && sess === Net.sess) schedulePoll(sess, POLL_BURST_MS);
+}
+
+/* ---------- polling loop ---------- */
+function schedulePoll(sess, delay) {
+  if (sess !== Net.sess || Net.left) return;
+  clearTimeout(Net.pollT);
+  Net.pollT = setTimeout(() => poll(sess), delay);
+}
+function pollDelay() {
+  if (Net.errCount) return Math.min(8000, 1000 * 2 ** Math.min(Net.errCount, 3));   // back off on errors
+  if (Net.isHost) return POLL_HOST_MS;
+  if (document.hidden) return POLL_HIDDEN_MS;
+  return Date.now() < Net.burstUntil ? POLL_BURST_MS : POLL_CLIENT_MS;
+}
+async function poll(sess) {
+  if (sess !== Net.sess || Net.left || Net.polling) return;
+  Net.polling = true;
+  let more = false;
+  try {
+    // The host re-reads a small window of recent ids: two players' messages inserted at the same instant
+    // can become visible out of id order, and the window makes sure none is skipped (Net.seen dedupes).
+    const body = { action: 'poll', room: Net.code, as: Net.cid, since: Math.max(0, Net.since - (Net.isHost ? 40 : 0)) };
+    if (Net.isHost) body.token = Net.token;
+    const r = await relay(body);
+    if (sess !== Net.sess) return;
+    Net.errCount = 0; Net.lastPollOk = Date.now();
+    if (r.alive) Net.lastAlive = Date.now();
+    for (const m of r.msgs) {
+      if (Net.seen.has(m.id)) continue;
+      Net.seen.add(m.id); Net.since = Math.max(Net.since, m.id);
+      if (Net.isHost) hostHandle(m); else clientHandle(m);
+      if (sess !== Net.sess) return;
+    }
+    if (Net.seen.size > 400) { const floor = Net.since - 200; Net.seen.forEach(id => { if (id < floor) Net.seen.delete(id); }); }
+    more = r.msgs.length >= 50;
+    if (!Net.isHost && !r.alive && Date.now() - Net.lastAlive > HOST_DEAD_MS) return failNet('The host left the game.');
+  } catch (e) {
+    if (sess !== Net.sess) return;
+    Net.errCount++;
+    if (Net.isHost && (e.status === 403 || e.status === 404)) return failNet('The room was closed by the server.');
+    if (Net.errCount > 10) return failNet('Lost connection to the server.');
+  } finally {
+    if (sess === Net.sess) Net.polling = false;
+  }
+  schedulePoll(sess, more ? 0 : pollDelay());
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Net.code && !Net.isHost && !Net.polling) schedulePoll(Net.sess, 0);
+});
+
 /* ---------- host ---------- */
-function createRoom(name, attempt = 0) {
-  if (typeof Peer === 'undefined') return menuError('Could not load PeerJS (check your connection).');
+async function createRoom(name, attempt = 0) {
   destroyNet(); Net.left = false;
-  Net.isHost = true;
+  const sess = Net.sess;
+  Net.isHost = true; Net.cid = 'host'; Net.token = randHex(16);
   const code = makeCode();
-  const peer = new Peer(PEER_PREFIX + code);
-  Net.peer = peer;
-  peer.on('open', () => {
-    Net.code = code;
-    game = new Game({ emit: onHostEmit });
-    const me = game.addPlayer(name, false);
-    game.s.hostId = me.id; Net.myId = me.id;
-    $('lobbyCode').textContent = code;
-    game.emit('LOBBY', {});
-  });
-  peer.on('connection', onIncoming);
-  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
-  peer.on('error', err => {
-    if (err.type === 'unavailable-id' && attempt < 5) return createRoom(name, attempt + 1);
-    if (!Net.left) { menuError('Network error: ' + err.type); backToMenu(); }
-  });
+  try { await relay({ action: 'create', room: code, token: Net.token }); }
+  catch (e) {
+    if (sess !== Net.sess) return;
+    if (e.status === 409 && attempt < 5) return createRoom(name, attempt + 1);
+    menuError('Network error: ' + e.message); backToMenu(); return;
+  }
+  if (sess !== Net.sess) return;
+  Net.code = code; Net.lastPollOk = Date.now();
+  game = new Game({ emit: onHostEmit });
+  const me = game.addPlayer(name, false);
+  game.s.hostId = me.id; Net.myId = me.id;
+  $('lobbyCode').textContent = code;
+  game.emit('LOBBY', {});
+  Net.since = 0; schedulePoll(sess, 0);
+  Net.watchT = setInterval(hostWatch, 3000);
 }
 function onHostEmit(evt) {
-  Net.conns.forEach((conn, pid) => {
-    if (conn.open) conn.send({ t: 'EVENT', seq: evt.seq, type: evt.type, payload: evt.payload, state: viewFor(evt.state, pid) });
-  });
+  const out = [];
+  Net.clients.forEach((c, cid) => out.push({
+    to: cid, body: JSON.stringify({ t: 'EVENT', seq: evt.seq, type: evt.type, payload: evt.payload, state: viewFor(evt.state, c.pid) })
+  }));
+  if (out.length) sendFromHost(out);
   UI.onEvent({ seq: evt.seq, type: evt.type, payload: evt.payload, state: viewFor(evt.state, Net.myId) });
 }
-function onIncoming(conn) {
-  conn.on('data', msg => {
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.t === 'HELLO') return onHello(conn, msg);
-    if (!conn.pid || !game) return;
-    const err = game.handleIntent(conn.pid, msg);
-    if (err && conn.open) conn.send({ t: 'REJECT', reason: err });
-  });
-  conn.on('close', () => onPlayerGone(conn));
-  conn.on('error', () => onPlayerGone(conn));
+function hostHandle(m) {
+  let msg; try { msg = JSON.parse(m.body); } catch (e) { return; }
+  if (!msg || typeof msg !== 'object') return;
+  const cid = m.from_id;
+  if (msg.t === 'HELLO') return onHello(cid, msg);
+  const c = Net.clients.get(cid); if (!c) return;
+  c.last = Date.now();
+  if (msg.t === 'PING') return;
+  if (msg.t === 'BYE') return onPlayerGone(cid);
+  if (!game) return;
+  const err = game.handleIntent(c.pid, msg);
+  if (err) sendFromHost([{ to: cid, body: JSON.stringify({ t: 'REJECT', reason: err }) }]);
 }
-function onHello(conn, msg) {
-  const refuse = text => { conn.send({ t: 'ERROR', msg: text }); setTimeout(() => conn.close(), 400); };
-  if (conn.pid) return;
+function onHello(cid, msg) {
+  const refuse = text => sendFromHost([{ to: cid, body: JSON.stringify({ t: 'ERROR', msg: text }) }]);
+  if (Net.clients.has(cid)) return;
   if (!game || game.s.phase !== 'lobby') return refuse('That game has already started.');
   if (game.s.players.length >= MAX_PLAYERS) {
     const bot = [...game.s.players].reverse().find(p => p.isBot);
@@ -562,54 +675,55 @@ function onHello(conn, msg) {
   }
   const name = String(msg.name || 'Player').trim().slice(0, 16) || 'Player';
   const p = game.addPlayer(name, false);
-  conn.pid = p.id; Net.conns.set(p.id, conn);
-  conn.send({ t: 'WELCOME', you: p.id });
+  Net.clients.set(cid, { pid: p.id, last: Date.now() });
+  sendFromHost([{ to: cid, body: JSON.stringify({ t: 'WELCOME', you: p.id }) }]);
   game.emit('LOBBY', { msg: `${name} joined` });
 }
-function onPlayerGone(conn) {
-  const pid = conn.pid; if (!pid || !game || !Net.conns.has(pid)) return;
-  Net.conns.delete(pid); conn.pid = null;
-  const p = game.byId(pid); if (!p) return;
-  if (game.s.phase === 'lobby') { game.removePlayer(pid); game.emit('LOBBY', { msg: `${p.name} left` }); }
+function hostWatch() {
+  if (Date.now() - Net.lastPollOk > 10000) return;   // our own tab was stalled/throttled: don't blame players
+  const now = Date.now();
+  [...Net.clients].forEach(([cid, c]) => { if (now - c.last > CLIENT_TIMEOUT_MS) onPlayerGone(cid); });
+}
+function onPlayerGone(cid) {
+  const c = Net.clients.get(cid); if (!c || !game) return;
+  Net.clients.delete(cid);
+  const p = game.byId(c.pid); if (!p) return;
+  if (game.s.phase === 'lobby') { game.removePlayer(c.pid); game.emit('LOBBY', { msg: `${p.name} left` }); }
   else {
     const nm = p.name;
-    game.takeover(pid);
+    game.takeover(c.pid);
     game.emit('PLAYER_LEFT', { msg: `${nm} disconnected — a bot takes over` });
   }
 }
 
 /* ---------- client ---------- */
-function joinRoom(name, code) {
-  if (typeof Peer === 'undefined') return menuError('Could not load PeerJS (check your connection).');
+async function joinRoom(name, code) {
   destroyNet(); Net.left = false;
-  Net.isHost = false; Net.code = code;
-  const peer = new Peer();
-  Net.peer = peer;
-  let welcomed = false;
-  const fail = text => { if (Net.left) return; menuError(text); backToMenu(); };
-  const timeout = setTimeout(() => { if (!welcomed) fail('Could not reach that room. Check the code and try again.'); }, 12000);
-  peer.on('open', () => {
-    const conn = peer.connect(PEER_PREFIX + code, { reliable: true, serialization: 'json' });
-    Net.conn = conn;
-    conn.on('open', () => conn.send({ t: 'HELLO', name }));
-    conn.on('data', msg => {
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.t === 'WELCOME') { welcomed = true; clearTimeout(timeout); Net.myId = msg.you; }
-      else if (msg.t === 'EVENT') {
-        if (msg.seq <= Net.lastSeq) return;           // stale/duplicate
-        Net.lastSeq = msg.seq;
-        UI.onEvent({ seq: msg.seq, type: msg.type, payload: msg.payload, state: msg.state });
-      }
-      else if (msg.t === 'REJECT') toast(msg.reason);
-      else if (msg.t === 'ERROR') { clearTimeout(timeout); fail(msg.msg); }
-    });
-    conn.on('close', () => { clearTimeout(timeout); fail('Disconnected from the host.'); });
-    conn.on('error', () => { clearTimeout(timeout); fail('Connection error.'); });
-  });
-  peer.on('error', err => {
-    clearTimeout(timeout);
-    fail(err.type === 'peer-unavailable' ? 'Room not found. Check the code.' : 'Network error: ' + err.type);
-  });
+  const sess = Net.sess;
+  Net.isHost = false; Net.code = code; Net.cid = randHex(8);
+  try { await relay({ action: 'join', room: code }); }
+  catch (e) {
+    if (sess !== Net.sess) return;
+    return failNet(e.status === 404 ? 'Room not found. Check the code.' : 'Network error: ' + e.message);
+  }
+  if (sess !== Net.sess) return;
+  Net.lastAlive = Date.now(); Net.since = 0;
+  Net.joinT = setTimeout(() => { if (!Net.welcomed) failNet('Could not reach that room. Check the code and try again.'); }, 12000);
+  schedulePoll(sess, 0);
+  sendToHost({ t: 'HELLO', name });
+  Net.pingT = setInterval(() => sendToHost({ t: 'PING' }), PING_MS);
+}
+function clientHandle(m) {
+  let msg; try { msg = JSON.parse(m.body); } catch (e) { return; }
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.t === 'WELCOME') { Net.welcomed = true; clearTimeout(Net.joinT); Net.myId = msg.you; }
+  else if (msg.t === 'EVENT') {
+    if (msg.seq <= Net.lastSeq) return;             // stale/duplicate
+    Net.lastSeq = msg.seq;
+    UI.onEvent({ seq: msg.seq, type: msg.type, payload: msg.payload, state: msg.state });
+  }
+  else if (msg.t === 'REJECT') toast(msg.reason);
+  else if (msg.t === 'ERROR') { clearTimeout(Net.joinT); failNet(msg.msg); }
 }
 
 /* ---------- send an intent (host handles it locally, clients send it to the host) ---------- */
@@ -617,7 +731,7 @@ function sendIntent(msg) {
   if (Net.isHost) {
     const err = game && game.handleIntent(Net.myId, msg);
     if (err) toast(err);
-  } else if (Net.conn && Net.conn.open) Net.conn.send(msg);
+  } else if (Net.code && Net.welcomed) sendToHost(msg);
 }
 
 /* =====================================================================
@@ -899,7 +1013,7 @@ function renderHand() {
   if (!m || !m.cards.length) { $('hand').innerHTML = '<div class="empty">No cards in hand.</div>'; return; }
   $('hand').innerHTML = m.cards.map((id, i) => {
     const c = CARDS[id];
-    return `<button class="card" data-card="${id}" ${canUse ? '' : 'disabled'}>
+    return `<button class="card" data-card="$5025241039" ${canUse ? '' : 'disabled'}>
       <span class="ic">${c.icon}</span><b>${esc(c.name)}</b><small>${esc(c.desc)}</small>
       <span class="tm">${c.timing === 'before' ? 'before your move' : 'after your move'}</span></button>`;
   }).join('');
@@ -1093,4 +1207,4 @@ $('hand').addEventListener('wheel', e => {
   h.scrollLeft += e.deltaY;
 }, { passive: false });
 
-window.addEventListener('beforeunload', () => { try { Net.peer && Net.peer.destroy(); } catch (e) {} });
+window.addEventListener('beforeunload', () => { try { destroyNet(); } catch (e) {} });
