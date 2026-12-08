@@ -168,15 +168,15 @@ test('7. Lucena target finishes -> owner finishes right below', () => {
 test('8. Effective board: latest conversion wins; Nothingness overrides both', () => {
   const s = makeState([{ piece: 'pawn', pos: 1 }, { piece: 'king', pos: 2 }], {
     effects: [
-      { type: 'justLadder', owner: 'p2', mode: 'before', duration: 'round' },
-      { type: 'snakeNoLadder', owner: 'p2', mode: 'before', duration: 'round' }
+      { type: 'justLadder', owner: 'p2', mode: 'sebelum', duration: 'round' },
+      { type: 'snakeNoLadder', owner: 'p2', mode: 'sebelum', duration: 'round' }
     ]
   });
   let eb = R.getEffectiveBoard(s, 'p1');
   assert.strictEqual(eb.L.length, 0);
   assert.strictEqual(eb.S.length, 4); // 2 snakes + 2 inverted ladders
 
-  s.effects.push({ type: 'nothingness', owner: 'p2', mode: 'before', duration: 'round' });
+  s.effects.push({ type: 'nothingness', owner: 'p2', mode: 'sebelum', duration: 'round' });
   eb = R.getEffectiveBoard(s, 'p1');
   assert.strictEqual(eb.L.length, 0);
   assert.strictEqual(eb.S.length, 0);
@@ -188,7 +188,7 @@ test('9. Stalemate pauses effects, fizzles new cards, preserves passives', () =>
     { piece: 'pawn', pos: 10, cards: ['stalemate'] },
     { piece: 'queen', pos: 20, cards: ['tempo'] }
   ], {
-    effects: [{ type: 'wishBack', owner: 'p2', mode: 'before', duration: 'round' }]
+    effects: [{ type: 'wishBack', owner: 'p2', mode: 'sebelum', duration: 'round' }]
   });
   // p1 plays stalemate (AFTER) and rolls 1 (wishBack active on p1 -> 10-1=9), then Stalemate activates
   let r = R.resolveTurn(s, { card: { cardId: 'stalemate' }, dice: [1] });
@@ -211,8 +211,8 @@ test('10. Zugzwang + Pin: Pinned player cannot play, empty hand skipped', () => 
     { piece: 'king', pos: 2, cards: [] }
   ], {
     effects: [
-      { type: 'zugzwang', owner: 'p2', mode: 'before', duration: 'round' },
-      { type: 'pin', owner: 'p2', target: 'p1', mode: 'before', duration: 'untilTargetTurn' }
+      { type: 'zugzwang', owner: 'p2', mode: 'sebelum', duration: 'round' },
+      { type: 'pin', owner: 'p2', target: 'p1', mode: 'sebelum', duration: 'untilTargetTurn' }
     ]
   });
   assert.strictEqual(R.isPinned(s, 'p1'), true);
@@ -231,7 +231,7 @@ test('11. Zwischenzug cancels AFTER card and consumes Battery', () => {
     { piece: 'pawn', pos: 10, cards: ['stalemate'] },
     { piece: 'king', pos: 20, cards: ['zwischenzug'] }
   ], {
-    effects: [{ type: 'battery', owner: 'p1', mode: 'before', duration: 'once' }]
+    effects: [{ type: 'battery', owner: 'p1', mode: 'sebelum', duration: 'once' }]
   });
   const r = R.resolveTurn(s, {
     card: { cardId: 'stalemate' },
@@ -250,7 +250,7 @@ test('12. Desperado with Tempo/Blunder', () => {
     { piece: 'pawn', pos: 5, cards: ['desperado'] },
     { piece: 'king', pos: 30 }
   ], {
-    effects: [{ type: 'blunder', owner: 'p1', target: 'p1', amount: 2, mode: 'before', duration: 'once' }]
+    effects: [{ type: 'blunder', owner: 'p1', target: 'p1', amount: 2, mode: 'sebelum', duration: 'once' }]
   });
   // Pawn +1 (5->6), Desperado (2 dice: 1+1=2), Blunder (-2) -> max(1, 0) = 1 -> 6+1 = 7
   const r = R.resolveTurn(s, { card: { cardId: 'desperado' }, dice: [1, 1] });

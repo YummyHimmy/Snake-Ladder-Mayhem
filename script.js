@@ -84,11 +84,11 @@ class Game {
   }
   removePlayer(id) { this.s.players = this.s.players.filter(p => p.id !== id); }
   pickPiece(pid, pieceId) {
-    if (this.s.phase !== 'lobby') return 'Cannot change piece after game started';
-    if (!PIECES[pieceId]) return 'Unknown piece';
+    if (this.s.phase !== 'lobby') return 'Hero tidak bisa diganti setelah game dimulai';
+    if (!PIECES[pieceId]) return 'Hero tidak dikenali';
     const p = this.byId(pid);
-    if (!p) return 'Player not found';
-    if (this.s.players.some(other => other.id !== pid && other.piece === pieceId)) return 'That piece is already taken';
+    if (!p) return 'Pemain tidak ditemukan';
+    if (this.s.players.some(other => other.id !== pid && other.piece === pieceId)) return 'Hero sudah dipakai';
     p.piece = pieceId;
     return null;
   }
@@ -129,7 +129,7 @@ class Game {
     const rounds = [];
     s.order = rollOff(s.players.map(p => p.id), rounds);
     s.phase = 'rolloff'; s.turnIdx = 0; s.turnNo = 0; this.botFor = -1;
-    this.emit('ORDER', { rounds, order: s.order, msg: 'Turn order decided by die roll!' });
+    this.emit('ORDER', { rounds, order: s.order, msg: 'Urutan permainan ditentukan hasil dadu!' });
     await this.sleep(4200);
     s.phase = 'playing'; s.turnIdx = 0; s.turnNo = 1;
     this.busy = false;
@@ -153,7 +153,7 @@ class Game {
       if (ev.type === 'effects_end') this.emit('EFFECTS_END', { msg: ev.msg });
     });
     this.deadline = Date.now() + TURN_MS;
-    this.emit('TURN', { playerId: p.id, msg: `${p.name}'s turn` });
+    this.emit('TURN', { playerId: p.id, msg: `Giliran ${p.name}` });
 
     const s1 = stepPassivePawn(s);
     s1.events.forEach(ev => {
@@ -171,7 +171,7 @@ class Game {
     if (!this.s.cardUsed && isZugzwang(this.s, p.id)) {
       const act = this.botPickCard(p, true);
       if (act) this.useCard(p.id, act);
-      if (this.s.reaction) return; // wait for reaction window before rolling
+      if (this.s.reaction) return; // wait for reaction window sebelum rolling
     }
     (p.finished ? this.endTurn() : this.doRoll()).catch(e => console.error(e));
   }
@@ -354,7 +354,7 @@ class Game {
         this.emit('ROLL', { playerId: ev.player, value: ev.value, msg: ev.msg });
         await this.sleep(1200);
       } else if (ev.type === 'passive') {
-        this.emit('PASSIVE', { playerId: ev.player, piece: ev.piece, msg: ev.msg });
+        this.emit('PASSIVE', { playerId: ev.player, piece: ev.piece, from: ev.from, to: ev.to, msg: ev.msg });
       } else if (ev.type === 'goalposts') {
         this.emit('GOALPOSTS', { finish: ev.finish, msg: ev.msg });
         await this.sleep(1000);
@@ -370,6 +370,15 @@ class Game {
         await this.sleep(900);
       } else if (ev.type === 'info') {
         this.emit('INFO', { msg: ev.msg });
+      } else if (ev.type === 'marker') {
+        this.emit('MARKER', { msg: ev.msg });
+        await this.sleep(600);
+      } else if (ev.type === 'card_gained') {
+        this.emit('CARD_GAINED', { playerId: ev.player, msg: ev.msg });
+        await this.sleep(500);
+      } else if (ev.type === 'card_burned') {
+        this.emit('CARD_BURNED', { playerId: ev.player, msg: ev.msg });
+        await this.sleep(400);
       }
     }
     await this.endTurn();
@@ -392,6 +401,12 @@ class Game {
       } else if (ev.type === 'card_burned') {
         this.emit('CARD_BURNED', { playerId: ev.player, msg: ev.msg });
         await this.sleep(400);
+      } else if (ev.type === 'move') {
+        this.emit('MOVE', { playerId: ev.player, from: ev.from, to: ev.to, nonDice: true });
+        await this.sleep(250 + Math.abs(ev.to - ev.from) * 130);
+      } else if (ev.type === 'info') {
+        this.emit('INFO', { msg: ev.msg });
+        await this.sleep(500);
       } else if (ev.type === 'board') {
         this.emit('BOARD', { msg: ev.msg });
         await this.sleep(800);
@@ -570,7 +585,7 @@ function enqueue(job) {
     .then(() => (sess === Net.sess ? job().catch(() => job()) : null))   // one retry
     .catch(() => {
       if (sess !== Net.sess || Date.now() - Net.lastToast < 5000) return;
-      Net.lastToast = Date.now(); toast('Connection problem… retrying');
+      Net.lastToast = Date.now(); toast('Masalah koneksi... Percobaan ulang');
     });
 }
 function sendFromHost(msgs) {                       // msgs: [{to, body}]
@@ -604,7 +619,7 @@ async function poll(sess) {
   Net.polling = true;
   let more = false;
   try {
-    // The host re-reads a small window of recent ids: two players' messages inserted at the same instant
+    // The host re-reads a small window of recent ids: two players' messages inserted at the same instan
     // can become visible out of id order, and the window makes sure none is skipped (Net.seen dedupes).
     const body = { action: 'poll', room: Net.code, as: Net.cid, since: Math.max(0, Net.since - (Net.isHost ? 40 : 0)) };
     if (Net.isHost) body.token = Net.token;
@@ -754,7 +769,7 @@ function sendIntent(msg) {
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let S = null;                                    // latest state snapshot (my view)
-const UI = { deadline: 0, rolling: false, target: null, pickCard: null, boardSig: '', tokSig: '', tokens: {}, hopping: {}, onEvent };
+const UI = { deadline: 0, rolling: false, target: null, pickCard: null, boardSig: '', tokSig: '', tokens: {}, hopping: {}, dispPos: {}, onEvent };
 
 function toast(msg) {
   const d = document.createElement('div'); d.textContent = msg; $('toast').appendChild(d);
@@ -777,6 +792,11 @@ function onEvent(evt) {
   S = evt.state;
   const t = evt.type, pl = evt.payload || {};
   if (pl.msg) addLog(pl.msg, t);
+  if (['LOBBY', 'ORDER', 'TURN', 'GAME_OVER'].includes(t)) {
+    S.players.forEach(p => { if (!UI.hopping[p.id]) UI.dispPos[p.id] = p.pos; });
+  }
+  if (t === 'JUMP') UI.dispPos[pl.playerId] = pl.to;   // ular/tangga: geser lewat transisi CSS
+  if (t === 'PASSIVE' && pl.to != null) UI.dispPos[pl.playerId] = pl.to;
   UI.deadline = S.timerLeft > 0 ? performance.now() + S.timerLeft : 0;
 
   if (S.phase === 'lobby') {
@@ -811,8 +831,8 @@ function addLog(msg, cls) {
 
 /* ---------- lobby ---------- */
 function rulesText(c) {
-  return `${c.n}×${c.n} board · ${c.cards} starting card${c.cards > 1 ? 's' : ''} · ` +
-    (c.giveAll ? 'a new card every turn' : (c.giveOn.length ? `a new card when you roll ${c.giveOn.join(', ')}` : 'no card refills'));
+  return `Papan ${c.n}×${c.n} · ${c.cards} kartu awal · ` +
+    (c.giveAll ? 'kartu baru setiap giliran' : (c.giveOn.length ? `kartu baru saat melempar angka ${c.giveOn.join(', ')}` : 'tanpa tambahan kartu'));
 }
 function pieceBadge(pieceId, cls = 'piece-ico') {
   const pc = pieceId && PIECES[pieceId];
@@ -827,7 +847,7 @@ function renderLobby() {
     return `
     <div class="prow0"><span class="dot" style="background:${COLORS[p.colorIdx]}"></span>
       ${pieceBadge(p.piece, 'piece-ico sm')}
-      <b style="flex:1">${esc(p.name)}${p.id === Net.myId ? ' <span class="mut">(you)</span>' : ''}${pc ? ` <span class="mut" style="font-weight:400;font-size:13px">· ${esc(pc.name)}</span>` : ''}</b>
+      <b style="flex:1">${esc(p.name)}${p.id === Net.myId ? ' <span class="mut">(kamu)</span>' : ''}${pc ? ` <span class="mut" style="font-weight:400;font-size:13px">· ${esc(pc.name)}</span>` : ''}</b>
       ${p.id === S.hostId ? '<span title="host">👑</span>' : ''}${p.isBot ? '<span title="bot">🤖</span>' : ''}
       ${host && p.isBot ? `<button class="btn alt sm" data-lobby="kick" data-val="${p.id}">✕</button>` : ''}
     </div>`;
@@ -835,7 +855,7 @@ function renderLobby() {
 
   const takenByOther = new Set(S.players.filter(p => p.id !== Net.myId && p.piece).map(p => p.piece));
   const piecePicker = `
-    <div class="lbl" style="margin-top:14px">Choose your Hero (unique per player)</div>
+    <div class="lbl" style="margin-top:14px">Pilih Hero-mu (tiap pemain harus berbeda)</div>
     <div class="piece-grid">
       ${PIECE_IDS.map(id => {
         const pc = PIECES[id], mine = m && m.piece === id, taken = takenByOther.has(id);
@@ -855,25 +875,25 @@ function renderLobby() {
   const bots = S.players.filter(p => p.isBot).length;
   const chip = (act, val, on) => `<button class="chip ${on ? 'on' : ''}" ${dis} data-lobby="${act}" data-val="${val}">${val}</button>`;
   $('settings').innerHTML = `
-    <h3>Game settings ${host ? '' : '<span class="mut" style="font-size:14px">(host controls these)</span>'}</h3>
+    <h3>Pengaturan game ${host ? '' : '<span class="mut" style="font-size:14px">(diatur oleh host)</span>'}</h3>
     <div class="lbl">Mode</div>
     <div class="seg">
-      <button class="chip ${c.mode === 'quick' ? 'on' : ''}" ${dis} data-lobby="mode" data-val="quick">⚡ Quick match</button>
-      <button class="chip ${c.mode === 'classic' ? 'on' : ''}" ${dis} data-lobby="mode" data-val="classic">🎲 Classic</button>
+      <button class="chip ${c.mode === 'quick' ? 'on' : ''}" ${dis} data-lobby="mode" data-val="quick">⚡ Match cepat</button>
+      <button class="chip ${c.mode === 'classic' ? 'on' : ''}" ${dis} data-lobby="mode" data-val="classic">🎲 Klasik</button>
       <button class="chip ${c.mode === 'custom' ? 'on' : ''}" ${dis} data-lobby="mode" data-val="custom">🛠️ Custom</button>
     </div>
     ${c.mode === 'custom' ? `
-      <div class="lbl">Board size (n×n)</div><div class="seg">${CUSTOM_N.map(v => chip('n', v, c.n === v)).join('')}</div>
-      <div class="lbl">Starting cards</div><div class="seg">${CUSTOM_M.map(v => chip('m', v, c.cards === v)).join('')}</div>
-      <div class="lbl">Draw a card when you roll…</div><div class="seg">${CUSTOM_X.map(v => chip('x', v, c.giveOn.includes(v))).join('')}</div>` : ''}
+      <div class="lbl">Ukuran papan (n×n)</div><div class="seg">${CUSTOM_N.map(v => chip('n', v, c.n === v)).join('')}</div>
+      <div class="lbl">Kartu awal</div><div class="seg">${CUSTOM_M.map(v => chip('m', v, c.cards === v)).join('')}</div>
+      <div class="lbl">Ambil kartu saat melempar angka…</div><div class="seg">${CUSTOM_X.map(v => chip('x', v, c.giveOn.includes(v))).join('')}</div>` : ''}
     <div class="rules">${rulesText(c)}</div>
-    <div class="lbl">Bots (fill empty seats)</div>
+    <div class="lbl">Bot (mengisi kursi kosong)</div>
     <div class="stepper">
       <button class="btn alt sm" ${dis} data-lobby="botminus" ${bots ? '' : 'disabled'}>−</button><b>${bots}</b>
       <button class="btn alt sm" ${dis} data-lobby="botplus" ${S.players.length >= MAX_PLAYERS ? 'disabled' : ''}>+</button>
     </div>
-    ${host ? `<button class="btn big" style="width:100%" data-lobby="start" ${S.players.length < 2 ? 'disabled' : ''}>Start game</button>`
-           : '<div class="mut" style="text-align:center">Waiting for the host to start…</div>'}`;
+    ${host ? `<button class="btn big" style="width:100%" data-lobby="start" ${S.players.length < 2 ? 'disabled' : ''}>Mulai game</button>`
+           : '<div class="mut" style="text-align:center">Menunggu host memulai game…</div>'}`;
 }
 function lobbyAction(act, val) {
   if (!Net.isHost || !game || game.s.phase !== 'lobby') return;
@@ -882,7 +902,7 @@ function lobbyAction(act, val) {
     case 'n': game.setCustom({ n: +val }); break;
     case 'm': game.setCustom({ cards: +val }); break;
     case 'x': game.toggleX(+val); break;
-    case 'botplus': if (!game.addBot()) toast('Room is full'); break;
+    case 'botplus': if (!game.addBot()) toast('Room sudah penuh'); break;
     case 'botminus': { const b = [...game.s.players].reverse().find(p => p.isBot); if (b) game.removePlayer(b.id); break; }
     case 'kick': { const p = game.byId(val); if (p && p.isBot) game.removePlayer(val); break; }
     case 'start': { const err = game.startGame(); if (err) toast(err); return; }
@@ -985,7 +1005,7 @@ function renderBoard() {
     }
     const fp = tileXY(B.finish, n);
     o += `<text x="${fp.x + 8}" y="${fp.y + 16}" font-size="52" text-anchor="middle">🏁</text>`;
-    o += `<rect x="6" y="${n * 100 + 8}" width="${n * 100 - 12}" height="68" rx="14" fill="#3a3380"/><text x="${n * 100 / 2}" y="${n * 100 + 66}" text-anchor="middle" font-size="16" fill="#a9a3d6" font-family="Fredoka,sans-serif" font-weight="600">START — everyone waits here</text>`;
+    o += `<rect x="6" y="${n * 100 + 8}" width="${n * 100 - 12}" height="68" rx="14" fill="#3a3380"/><text x="${n * 100 / 2}" y="${n * 100 + 66}" text-anchor="middle" font-size="16" fill="#a9a3d6" font-family="Fredoka,sans-serif" font-weight="600">MULAI — semua pemain menunggu di sini</text>`;
     v.L.forEach(j => { o += ladderSVG(j, n); });
     v.S.forEach((j, i) => { o += snakeSVG(j, n, i); });
     // Tile markers
@@ -1023,7 +1043,7 @@ function renderTokens() {
   const B = S.board, n = B.n, g = $('gTok');
   const sig = S.players.map(p => p.id + ':' + p.colorIdx + ':' + (p.piece || '')).join(',') + '|' + n;
   if (sig !== UI.tokSig) {
-    UI.tokSig = sig; UI.tokens = {}; UI.hopping = {}; g.innerHTML = '';
+    UI.tokSig = sig; UI.tokens = {}; UI.hopping = {}; UI.dispPos = {}; g.innerHTML = '';
     S.players.forEach(p => {
       const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       el.setAttribute('class', 'token');
@@ -1034,7 +1054,10 @@ function renderTokens() {
     requestAnimationFrame(() => requestAnimationFrame(() => Object.values(UI.tokens).forEach(el => el.style.transition = '')));
   }
   const byTile = {};
-  S.players.forEach(p => { (byTile[p.pos] = byTile[p.pos] || []).push(p); });
+  S.players.forEach(p => {
+    const dp = UI.dispPos[p.id] ?? p.pos;          // posisi tampilan, bukan posisi di state
+    (byTile[dp] = byTile[dp] || []).push(p);
+  });
   const cp = curPlayer();
   Object.keys(byTile).forEach(pos => {
     const list = byTile[pos], m = list.length, c = tileXY(+pos, n);
@@ -1061,8 +1084,8 @@ function renderPlayers() {
     return `
     <div class="prow ${p.id === curId ? 'turn' : ''} ${p.finished ? 'done' : ''}">
       <span class="dot" style="background:${COLORS[p.colorIdx]}"></span>
-      <div class="pname">${pieceBadge(p.piece, 'piece-ico xs')} ${esc(p.name)}${p.id === Net.myId ? ' <em class="mut">(you)</em>' : ''}${p.isBot ? ' 🤖' : ''}${p.id === S.hostId ? ' 👑' : ''}</div>
-      <div class="pmeta">${pc ? esc(pc.name) + ' · ' : ''}${p.finished ? (p.lastPlace ? '💀 last place' : '🏁 finished #' + p.rank) : (p.pos ? 'tile ' + p.pos : 'at start') + (p.pos > S.board.finish ? ' · past the finish' : '')}${p.skip ? ' · ⏭️ skips next turn' : ''}</div>
+      <div class="pname">${pieceBadge(p.piece, 'piece-ico xs')} ${esc(p.name)}${p.id === Net.myId ? ' <em class="mut">(kamu)</em>' : ''}${p.isBot ? ' 🤖' : ''}${p.id === S.hostId ? ' 👑' : ''}</div>
+      <div class="pmeta">${pc ? esc(pc.name) + ' · ' : ''}${p.finished ? (p.lastPlace ? '💀 posisi terakhir' : '🏁 finis #' + p.rank) : (p.pos ? 'petak ' + p.pos : 'di awal') + (p.pos > S.board.finish ? ' · melewati finis' : '')}${p.skip ? ' · ⏭️ melewatkan giliran berikutnya' : ''}</div>
       <div class="pcards">🃏 ${p.cards.length}</div>
     </div>`;
   }).join('');
@@ -1071,10 +1094,10 @@ function renderEffects() {
   const f = S.effects.map(e => {
     const c = CARDS[e.type], o = pById(e.owner), tgt = e.target ? pById(e.target) : null;
     const who = tgt && tgt.id !== o.id ? ` → ${esc(tgt.name)}` : '';
-    const dur = e.duration === 'round' ? `until ${esc(o.name)}'s next turn` : (e.duration === 'untilTargetTurn' ? `until ${esc(tgt ? tgt.name : '')}'s turn ends` : 'next trigger');
+    const dur = e.duration === 'round' ? `sampai giliran ${esc(o.name)} berikutnya` : (e.duration === 'untilTargetTurn' ? `sampai giliran ${esc(tgt ? tgt.name : '')} selesai` : 'sampai terpicu');
     return `<span class="fxchip" style="border-color:${COLORS[o.colorIdx]}">${c.icon} ${c.name}${who} · ${dur}</span>`;
   });
-  if (S.armed) { const o = pById(S.armed); f.push(`<span class="fxchip" style="border-color:${COLORS[o.colorIdx]}">🥅 Goalposts armed (${esc(o.name)})</span>`); }
+  if (S.armed) { const o = pById(S.armed); f.push(`<span class="fxchip" style="border-color:${COLORS[o.colorIdx]}">🥅 Goalposts siap (${esc(o.name)})</span>`); }
   const mk = S.tileMarkers || {};
   (mk.outposts || []).forEach(op => {
     const o = pById(op.owner);
@@ -1082,26 +1105,26 @@ function renderEffects() {
   });
   if (mk.openFile) f.push(`<span class="fxchip">📂 Open file @ ${mk.openFile.tile}</span>`);
   if (mk.breakthrough) f.push(`<span class="fxchip">🚀 Breakthrough @ ${mk.breakthrough.tile}</span>`);
-  $('fx').innerHTML = f.length ? f.join('') : '<span class="mut" style="font-size:13px">None</span>';
+  $('fx').innerHTML = f.length ? f.join('') : '<span class="mut" style="font-size:13px">Tidak ada</span>';
 }
 function myTurn() { const c = curPlayer(); return !!c && c.id === Net.myId; }
 function renderControls() {
   const c = curPlayer(), m = me(), mine = myTurn();
   const btn = $('btnRoll');
-  if (S.phase === 'rolloff') $('banner').textContent = 'Rolling for turn order…';
-  else if (S.phase === 'ended') $('banner').textContent = 'Game over';
-  else if (S.reaction) $('banner').textContent = '⏳ Card resolving (Zwischenzug window)…';
-  else if (c) $('banner').textContent = mine ? '👉 Your turn!' : `${c.name}'s turn${c.isBot ? ' (bot)' : ''}`;
+  if (S.phase === 'rolloff') $('banner').textContent = 'Melempar dadu untuk menentukan urutan giliran…';
+  else if (S.phase === 'ended') $('banner').textContent = 'Game selesai';
+  else if (S.reaction) $('banner').textContent = '⏳ Kartu sedang diproses (jendela Zwischenzug)…';
+  else if (c) $('banner').textContent = mine ? '👉 Giliranmu!' : `Giliran ${c.name}${c.isBot ? ' (bot)' : ''}`;
   const finished = m && m.finished;
   const zugBlocked = mine && !S.cardUsed && isZugzwang(S, Net.myId) && m && m.cards.some(cid => getValidTargetsForCard(S, m, cid).valid);
-  btn.textContent = finished ? '⏩ End turn' : '🎲 Roll';
+  btn.textContent = finished ? '⏩ Akhiri giliran' : '🎲 Lempar dadu';
   btn.dataset.act = finished ? 'end' : 'roll';
   btn.disabled = !(mine && !S.busy && !S.reaction && S.phase === 'playing' && !zugBlocked);
   let hint = '';
-  if (S.reaction) hint = 'Waiting for Zwischenzug reactions…';
+  if (S.reaction) hint = 'Menunggu reaksi Zwischenzug…';
   else if (mine && !S.busy) {
-    if (zugBlocked) hint = '⏳ Zugzwang active — you must play a valid card first!';
-    else hint = finished ? 'You finished — you can still play a card, then end your turn.' : (S.cardUsed ? 'Card played — roll the die!' : 'Play one card (optional), then roll.');
+    if (zugBlocked) hint = '⏳ Zugzwang aktif — mainkan satu kartu yang sah terlebih dahulu!';
+    else hint = finished ? 'Kamu sudah finis — masih bisa memainkan kartu, lalu akhiri giliran.' : (S.cardUsed ? 'Kartu sudah dimainkan — lempar dadunya!' : 'Mainkan satu kartu (boleh dilewati), lalu lempar dadu.');
   }
   $('hint').textContent = hint;
   if (!UI.rolling) $('die').textContent = S.lastRoll ? S.lastRoll.value : '🎲';
@@ -1109,7 +1132,7 @@ function renderControls() {
 function renderHand() {
   const m = me(), mine = myTurn(), canUse = mine && !S.busy && !S.cardUsed && S.phase === 'playing' && !Rules.isPinned(S, Net.myId);
   if (!canUse) { UI.target = null; if (UI.pickCard) { UI.pickCard = null; UI.boardSig = ''; renderBoard(); } }
-  if (!m || !m.cards.length) { $('hand').innerHTML = '<div class="empty">No cards in hand.</div>'; return; }
+  if (!m || !m.cards.length) { $('hand').innerHTML = '<div class="empty">Tidak ada kartu di tangan.</div>'; return; }
   $('hand').innerHTML = m.cards.map((id, i) => {
     const c = CARDS[id];
     const check = canUse ? getValidTargetsForCard(S, m, id) : { valid: false, reason: '' };
@@ -1117,7 +1140,7 @@ function renderHand() {
     const titleAttr = !enabled && check.reason ? `title="${esc(check.reason)}"` : '';
     return `<button class="card rarity-${c.rarity || 'classic'}" data-card="${id}" ${enabled ? '' : 'disabled'} ${titleAttr}>
       <span class="ic">${c.icon}</span><b>${esc(c.name)}</b><small>${esc(c.desc)}</small>
-      <span class="tm">${c.timing === 'before' ? 'before your move' : (c.timing === 'after' ? 'after your move' : 'reaction')}</span></button>`;
+      <span class="tm">${c.timing === 'before' ? 'sebelum melangkah' : (c.timing === 'after' ? 'setelah melangkah' : 'reaksi')}</span></button>`;
   }).join('');
 }
 function renderTargetBar() {
@@ -1126,8 +1149,8 @@ function renderTargetBar() {
     const rx = S.reaction, owner = pById(rx.playerId), c = CARDS[rx.cardId], m = me();
     const canCounter = m && m.id !== rx.playerId && m.cards.includes('zwischenzug');
     bar.classList.remove('hidden');
-    bar.innerHTML = `<span>${c.icon} <b>${esc(owner ? owner.name : '')}</b> played <b>${esc(c.name)}</b> — <em>Resolving…</em></span>` +
-      (canCounter ? '<button class="btn sm" data-act="zwischenzug">✋ Counter (Zwischenzug)</button>' : '');
+    bar.innerHTML = `<span>${c.icon} <b>${esc(owner ? owner.name : '')}</b> memainkan <b>${esc(c.name)}</b> — <em>Sedang diproses…</em></span>` +
+      (canCounter ? '<button class="btn sm" data-act="zwischenzug">✋ Tangkis (Zwischenzug)</button>' : '');
     return;
   }
   if (UI.target) {
@@ -1136,7 +1159,7 @@ function renderTargetBar() {
       const idxSelf = m ? m.cards.indexOf(UI.target.cardId) : -1;
       const others = m ? m.cards.filter((_, i) => i !== idxSelf) : [];
       bar.classList.remove('hidden');
-      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — choose a card to discard:</span>` +
+      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — pilih kartu yang akan dibuang:</span>` +
         others.map(cid => `<button class="btn sm" data-discard="${cid}">${CARDS[cid].icon} ${esc(CARDS[cid].name)}</button>`).join('') +
         '<button class="btn alt sm" data-act="cancel">Cancel</button>';
       return;
@@ -1148,25 +1171,25 @@ function renderTargetBar() {
     const picked = UI.target.picked || [];
     const needed = Math.min(2, validSet.size);
     bar.classList.remove('hidden');
-    bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — ${isTwo ? `choose ${needed} player${needed > 1 ? 's' : ''} (${picked.length}/${needed})` : 'choose a player'}:</span>` +
+    bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — ${isTwo ? `pilih ${needed} pemain (${picked.length}/${needed})` : 'pilih 1 pemain'}:</span>` +
       allOthers.map(p => {
         const ok = validSet.has(p.id);
-        const reason = p.finished ? 'Already finished' : (UI.target.cardId === 'playLater' && p.skip ? 'Already skipped' : (UI.target.cardId === 'skewer' && m && p.pos <= m.pos ? 'Not ahead of you' : ''));
+        const reason = p.finished ? 'Sudah finis' : (UI.target.cardId === 'playLater' && p.skip ? 'Gilirannya sudah akan dilewati' : (UI.target.cardId === 'skewer' && m && p.pos <= m.pos ? 'Tidak berada di depan' : ''));
         const isSel = picked.includes(p.id);
-        return `<button class="btn sm ${isSel ? 'sel-tgt' : ''}" data-target="${p.id}" ${ok ? '' : `disabled title="${esc(reason)}"`} style="background:${COLORS[p.colorIdx]}; color:#111; box-shadow:none">${isSel ? '✓ ' : ''}${esc(p.name)} (${p.pos ? 'tile ' + p.pos : 'start'})</button>`;
+        return `<button class="btn sm ${isSel ? 'sel-tgt' : ''}" data-target="${p.id}" ${ok ? '' : `disabled title="${esc(reason)}"`} style="background:${COLORS[p.colorIdx]}; color:#111; box-shadow:none">${isSel ? '✓ ' : ''}${esc(p.name)} (${p.pos ? 'petak ' + p.pos : 'awal'})</button>`;
       }).join('') +
-      (isTwo && picked.length === needed ? '<button class="btn sm" data-act="confirmTargets">Confirm</button>' : '') +
+      (isTwo && picked.length === needed ? '<button class="btn sm" data-act="confirmTargets">Konfirmasi</button>' : '') +
       '<button class="btn alt sm" data-act="cancel">Cancel</button>';
   } else if (UI.pickCard) {
     const c = CARDS[UI.pickCard.cardId], k = UI.pickCard.kind;
     bar.classList.remove('hidden');
     if (k === 'board') {
       const sel = UI.pickCard.selectedTile;
-      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — ${sel != null ? `selected tile <b>${sel}</b>` : 'click a highlighted tile on the board'}</span>` +
-        (sel != null ? '<button class="btn sm" data-act="confirmTile">Confirm</button>' : '') +
+      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — ${sel != null ? `petak terpilih: <b>${sel}</b>` : 'klik petak yang menyala di papan'}</span>` +
+        (sel != null ? '<button class="btn sm" data-act="confirmTile">Konfirmasi</button>' : '') +
         '<button class="btn alt sm" data-act="cancel">Cancel</button>';
     } else {
-      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — click ${k === 'snake' ? "a snake's head" : "a ladder's foot"} on the board</span>
+      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — klik ${k === 'snake' ? 'kepala ular' : 'kaki tangga'} di papan</span>
         <button class="btn sm" data-act="random">🎲 Random</button><button class="btn alt sm" data-act="cancel">Cancel</button>`;
     }
   } else bar.classList.add('hidden');
@@ -1213,6 +1236,7 @@ async function hopToken(pl) {
   if (UI.tokens[id] !== el) return;
   el.style.transition = '';
   delete UI.hopping[id];
+  UI.dispPos[id] = pl.to;
   if (S && S.board) renderTokens();                         // settle on the real position (and fan out shared tiles)
 }
 
@@ -1226,18 +1250,18 @@ function rollDie(v) {
 }
 function showOrder(pl) {
   const names = id => esc(pById(id).name);
-  const rounds = pl.rounds.map((r, i) => `<div class="round">${i ? 'Tie-break' : 'Roll'}: ${r.map(x => `${names(x.id)} <b>${x.value}</b>`).join(' · ')}</div>`).join('');
-  $('modal').innerHTML = `<h2>🎲 Turn order</h2>${rounds}
+  const rounds = pl.rounds.map((r, i) => `<div class="round">${i ? 'Adu ulang' : 'Lemparan'}: ${r.map(x => `${names(x.id)} <b>${x.value}</b>`).join(' · ')}</div>`).join('');
+  $('modal').innerHTML = `<h2>🎲 Urutan giliran</h2>${rounds}
     <div class="rank">${pl.order.map((id, i) => `<div><span class="dot" style="background:${COLORS[pById(id).colorIdx]}"></span>${i + 1}. ${names(id)}</div>`).join('')}</div>
-    <div class="mut">Highest roll plays first…</div>`;
+    <div class="mut">Angka tertinggi jalan lebih dulu…</div>`;
   $('overlay').classList.remove('hidden');
 }
 function showResults() {
   const medals = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣'];
-  $('modal').innerHTML = `<h2>🏆 Final results</h2>
-    <div class="rank">${S.ranking.map((id, i) => { const p = pById(id); return `<div><span>${p.lastPlace ? '💀' : medals[i]}</span><span class="dot" style="background:${COLORS[p.colorIdx]}"></span><span style="flex:1">${esc(p.name)}${p.id === Net.myId ? ' (you)' : ''}</span></div>`; }).join('')}</div>
-    ${Net.isHost ? '<button class="btn" data-act="again">Play again</button>' : '<div class="mut">Waiting for the host…</div>'}
-    <button class="btn alt" data-leave style="margin-left:6px">Leave</button>`;
+  $('modal').innerHTML = `<h2>🏆 Hasil akhir</h2>
+    <div class="rank">${S.ranking.map((id, i) => { const p = pById(id); return `<div><span>${p.lastPlace ? '💀' : medals[i]}</span><span class="dot" style="background:${COLORS[p.colorIdx]}"></span><span style="flex:1">${esc(p.name)}${p.id === Net.myId ? ' (kamu)' : ''}</span></div>`; }).join('')}</div>
+    ${Net.isHost ? '<button class="btn" data-act="again">Main lagi</button>' : '<div class="mut">Menunggu host…</div>'}
+    <button class="btn alt" data-leave style="margin-left:6px">Keluar</button>`;
   $('overlay').classList.remove('hidden');
 }
 
@@ -1247,7 +1271,7 @@ setInterval(() => {
   const bar = $('bar'), left = UI.deadline ? Math.max(0, UI.deadline - performance.now()) : 0;
   bar.firstElementChild.style.width = (UI.deadline ? left / TURN_MS * 100 : 0) + '%';
   bar.classList.toggle('warn', left < 8000);
-  if (UI.deadline && myTurn() && !S.busy) $('hint').textContent = `${Math.ceil(left / 1000)}s left — ` + (S.cardUsed ? 'roll the die!' : 'play a card or roll.');
+  if (UI.deadline && myTurn() && !S.busy) $('hint').textContent = `Sisa ${Math.ceil(left / 1000)} detik — ` + (S.cardUsed ? 'lempar dadunya!' : 'mainkan kartu atau lempar dadu.');
 }, 200);
 
 /* ---------- DOM wiring ---------- */
@@ -1298,16 +1322,16 @@ $('btnCreate').onclick = () => {
 };
 $('btnJoin').onclick = () => {
   const code = $('joinCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (code.length !== 5) return menuError('Enter the 5-character room code.');
-  menuError('Connecting…'); joinRoom(getName(), code);
+  if (code.length !== 5) return menuError('Masukkan kode room 5 karakter.');
+  menuError('Menghubungkan…'); joinRoom(getName(), code);
 };
 $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoin').click(); });
 $('btnCopy').onclick = () => {
   const text = Net.code || '';
-  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Room code copied'), () => toast('Code: ' + text));
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Kode room disalin'), () => toast('Kode: ' + text));
 };
 function getName() {
-  const v = $('name').value.trim().slice(0, 16) || 'Player';
+  const v = $('name').value.trim().slice(0, 16) || 'Pemain';
   try { localStorage.setItem('snm-name', v); } catch (e) {}
   return v;
 }
@@ -1331,15 +1355,15 @@ try { $('name').value = localStorage.getItem('snm-name') || ''; } catch (e) {}
 })();
 
 /* ---------- card gallery (categorized tabs) ---------- */
-const TARGET_LABEL = { none: 'No target', player: 'Pick a player', twoPlayers: 'Pick 2 players', tile: 'Pick a tile', reaction: 'Reaction' };
+const TARGET_LABEL = { none: 'Tanpa target', player: 'Pilih 1 pemain', twoPlayers: 'Pilih 2 pemain', tile: 'Pilih 1 petak', reaction: 'Reaksi' };
 let galTab = 'all';
 function buildGallery() {
   const tabs = [
-    { id: 'all', label: 'All', count: CARD_IDS.length },
-    { id: 'classic', label: 'Classic', count: CARDS_BY_RARITY.classic.length },
-    { id: 'common', label: 'Common', count: CARDS_BY_RARITY.common.length },
-    { id: 'rare', label: 'Rare', count: CARDS_BY_RARITY.rare.length },
-    { id: 'legendary', label: 'Legendary', count: CARDS_BY_RARITY.legendary.length }
+    { id: 'all', label: 'Semua', count: CARD_IDS.length },
+    { id: 'classic', label: 'Klasik', count: CARDS_BY_RARITY.classic.length },
+    { id: 'common', label: 'Umum', count: CARDS_BY_RARITY.common.length },
+    { id: 'rare', label: 'Langka', count: CARDS_BY_RARITY.rare.length },
+    { id: 'legendary', label: 'Legendaris', count: CARDS_BY_RARITY.legendary.length }
   ];
   $('galTabs').innerHTML = tabs.map(t =>
     `<button class="gal-tab ${galTab === t.id ? 'on' : ''}" data-galtab="${t.id}">${t.label} (${t.count})</button>`
@@ -1348,36 +1372,36 @@ function buildGallery() {
   const list = galTab === 'all' ? CARD_IDS : (CARDS_BY_RARITY[galTab] || CARD_IDS);
   $('galTrack').innerHTML = list.map(id => {
     const c = CARDS[id];
-    const kind = c.duration === 'persistent' ? ['perm', 'Persistent']
-      : c.duration === 'instant' ? ['perm', 'Instant']
-      : ['temp', 'One round'];
+    const kind = c.duration === 'persistent' ? ['perm', 'Selamanya']
+      : c.duration === 'instant' ? ['perm', 'Instan']
+      : ['temp', 'Satu putaran'];
     const targetLabel = c.target === 'tile' && c.tileKind
-      ? (c.tileKind === 'snake' ? 'Pick a snake' : (c.tileKind === 'ladder' ? 'Pick a ladder' : 'Pick a tile'))
+      ? (c.tileKind === 'snake' ? 'Pilih 1 ular' : (c.tileKind === 'ladder' ? 'Pilih 1 tangga' : 'Pilih 1 petak'))
       : (TARGET_LABEL[c.target] || c.target);
     return `<div class="gal-card rarity-${c.rarity || 'classic'}">
       <div class="ic">${c.icon}</div>
       <h3>${esc(c.name)}</h3>
       <p>${esc(c.desc)}</p>
       <div class="gal-tags">
-        <span>${c.timing === 'before' ? 'Before' : (c.timing === 'after' ? 'After' : 'Reaction')}</span>
+        <span>${c.timing === 'before' ? 'Sebelum' : (c.timing === 'after' ? 'Setelah' : 'Reaksi')}</span>
         <span class="${kind[0]}">${kind[1]}</span>
         <span>${targetLabel}</span>
       </div>
     </div>`;
   }).join('');
-  $('galCount').textContent = `${list.length} of ${CARD_IDS.length} cards`;
+  $('galCount').textContent = `${list.length} dari ${CARD_IDS.length} kartu`;
 }
 function openGallery() { buildGallery(); $('galOverlay').classList.remove('hidden'); $('galTrack').scrollTop = 0; $('galTrack').focus(); }
 function closeGallery() { $('galOverlay').classList.add('hidden'); }
 
 /* ---------- Heroes modal ---------- */
 const HERO_GUIDE = {
-  pawn:   { bestFor: 'Comeback pressure when falling behind early.', weakness: 'Passive does nothing if you are not in last place.' },
-  knight: { bestFor: 'Risky snake-heavy paths while trailing the pack.', weakness: 'No protection once you leave last place.' },
-  bishop: { bestFor: 'Climbing big ladders to rocket up the board.', weakness: 'Snakes punish you 1 extra tile deeper.' },
-  rook:   { bestFor: 'Leading from the front with clear space ahead.', weakness: 'Crowded boards slow your forward rolls.' },
-  queen:  { bestFor: 'Explosive sprints whenever you roll a 6.', weakness: 'Inconsistent; Fibonacci disables 6s.' },
-  king:   { bestFor: 'Resisting heavy opponent card pushbacks.', weakness: 'Still vulnerable to snakes and Rook penalties.' }
+  pawn:   { bestFor: 'Mengejar ketertinggalan saat berada di posisi paling belakang.', weakness: 'Kemampuan pasif hanya bisa dipakai saat berada paling belakang.' },
+  knight: { bestFor: 'Menghindari ular saat berada di posisi paling belakang.', weakness: 'Perlindungan hanya ada saat berada paling belakang.' },
+  bishop: { bestFor: 'Maju lebih jauh setelah naik tangga.', weakness: 'Mundur lebih jauh jika terkena ular.' },
+  rook:   { bestFor: 'Memimpin di depan saat jalur di depan masih lengang.', weakness: 'Kalau papan ramai, langkah maju jadi lebih lambat.' },
+  queen:  { bestFor: 'Maju lebih jauh setiap kali beruntung.', weakness: 'Kartu Fibonacci menghilangkan angka 6.' },
+  king:   { bestFor: 'Bertahan saat lawan memakai kartu yang mendorong mundur.', weakness: 'Tetap bisa terkena ular dan hukuman dari Rook.' }
 };
 function buildHeroes() {
   $('heroTrack').innerHTML = PIECE_IDS.map(id => {
@@ -1389,8 +1413,8 @@ function buildHeroes() {
       </div>
       <p class="hero-passive">${esc(pc.desc)}</p>
       <div class="hero-meta">
-        <div><b>Best for:</b> ${esc(g.bestFor)}</div>
-        <div><b>Weakness:</b> ${esc(g.weakness)}</div>
+        <div><b>Kekuatan :</b> ${esc(g.bestFor)}</div>
+        <div><b>Kelemahan :</b> ${esc(g.weakness)}</div>
       </div>
     </div>`;
   }).join('');
@@ -1416,7 +1440,7 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- popup when another player uses a card ---------- */
-const CARD_POP_MS = 700;            // keep between 400 and 800
+const CARD_POP_MS = 2100;            // keep between 400 and 800
 let cardPopTimer = null;
 function showCardPop(pl) {
   const who = pById(pl.playerId), c = CARDS[pl.cardId];
@@ -1425,7 +1449,7 @@ function showCardPop(pl) {
   el.style.setProperty('--pc', COLORS[who.colorIdx]);
   el.style.setProperty('--ms', CARD_POP_MS + 'ms');
   el.innerHTML = `<span class="ic">${c.icon}</span>
-    <div><b>${esc(who.name)} played<br>${esc(c.name)}</b></div>`;
+    <div><b>${esc(who.name)} memainkan<br>${esc(c.name)}</b></div>`;
   el.classList.remove('hidden', 'show');
   void el.offsetWidth;              // restart the animation if two cards come back to back
   el.classList.add('show');

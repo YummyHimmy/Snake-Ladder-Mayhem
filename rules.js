@@ -509,7 +509,7 @@
       }
       case 'pin': {
         const t = byId(s, target);
-        addOrRefreshEffect(s, { type: 'pin', owner: p.id, target: t.id, mode: 'before', duration: 'untilTargetTurn' });
+        addOrRefreshEffect(s, { type: 'pin', owner: p.id, target: t.id, mode: 'sebelum', duration: 'untilTargetTurn' });
         msg += ` — ${t.name} cannot play cards on their next turn`;
         break;
       }
@@ -526,7 +526,7 @@
         break;
       }
       case 'skewer': {
-        // R4: Snapshot positions before moving anyone
+        // R4: Snapshot positions sebelum moving anyone
         const t = byId(s, target);
         const snapPos = new Map(s.players.map(pl => [pl.id, pl.pos]));
         const tPos = snapPos.get(t.id);
@@ -541,11 +541,11 @@
         break;
       }
       case 'blunder':
-        s.effects.push({ type: 'blunder', owner: p.id, target: p.id, amount: 2 * mult, mode: 'before', duration: 'once' });
+        s.effects.push({ type: 'blunder', owner: p.id, target: p.id, amount: 2 * mult, mode: 'sebelum', duration: 'once' });
         msg += ` — next roll -${2 * mult}`;
         break;
       case 'tempo':
-        s.effects.push({ type: 'tempo', owner: p.id, target: p.id, amount: 1 * mult, mode: 'before', duration: 'once' });
+        s.effects.push({ type: 'tempo', owner: p.id, target: p.id, amount: 1 * mult, mode: 'sebelum', duration: 'once' });
         msg += ` — next roll +${1 * mult}`;
         break;
       case 'opening':
@@ -567,7 +567,7 @@
       }
       case 'check': {
         const t = byId(s, target);
-        addOrRefreshEffect(s, { type: 'check', owner: p.id, target: t.id, mode: 'before', duration: 'once' });
+        addOrRefreshEffect(s, { type: 'check', owner: p.id, target: t.id, mode: 'sebelum', duration: 'once' });
         msg += ` — ${t.name} is in Check!`;
         break;
       }
@@ -589,7 +589,7 @@
         break;
       }
       case 'desperado':
-        addOrRefreshEffect(s, { type: 'desperado', owner: p.id, target: p.id, mode: 'before', duration: 'once' });
+        addOrRefreshEffect(s, { type: 'desperado', owner: p.id, target: p.id, mode: 'sebelum', duration: 'once' });
         msg += ' — next roll uses 2 dice!';
         break;
       case 'openFile': {
@@ -601,7 +601,7 @@
       case 'perpetualCheck':
         s.players.forEach(pl => {
           if (pl.id !== p.id && !pl.finished) {
-            addOrRefreshEffect(s, { type: 'perpetualCheck', owner: p.id, target: pl.id, mode: 'before', duration: 'once' });
+            addOrRefreshEffect(s, { type: 'perpetualCheck', owner: p.id, target: pl.id, mode: 'sebelum', duration: 'once' });
           }
         });
         msg += ' — all opponents repeat their previous die result!';
@@ -619,12 +619,12 @@
         msg += ' — all hands burned!';
         break;
       case 'battery':
-        addOrRefreshEffect(s, { type: 'battery', owner: p.id, target: p.id, mode: 'before', duration: 'once' });
+        addOrRefreshEffect(s, { type: 'battery', owner: p.id, target: p.id, mode: 'sebelum', duration: 'once' });
         msg += ' — next card played has 2× numeric power!';
         break;
       case 'lucena': {
         const t = byId(s, target);
-        addOrRefreshEffect(s, { type: 'lucena', owner: p.id, target: t.id, mode: 'before', duration: 'round' });
+        addOrRefreshEffect(s, { type: 'lucena', owner: p.id, target: t.id, mode: 'sebelum', duration: 'round' });
         msg += ` — ${t.name} is protected by Lucena`;
         break;
       }
@@ -764,7 +764,7 @@
       rawSum = desperado ? (d1 + d2) : d1;
     }
 
-    // 3e. Record cardDrawRoll BEFORE Tempo/Blunder
+    // 3e. Record cardDrawRoll sebelum Tempo/Blunder
     const cardDrawRoll = rawSum;
     p.prevDie = rawSum;
     s.turnRoll = cardDrawRoll;
@@ -1077,10 +1077,10 @@
         for (let k = 0; k < mult; k++) removeJump(B.ladders, k === 0 ? a.tile : null, rng);
         events.push({ type: 'board', player: a.owner, msg: `👋 ${mult > 1 ? 'Ladders are gone' : 'A ladder is gone'} (${owner.name}'s “See you ladder!”)` });
       } else if (a.type === 'zugzwang') {
-        addOrRefreshEffect(s, { type: 'zugzwang', owner: a.owner, mode: 'before', duration: 'round' });
+        addOrRefreshEffect(s, { type: 'zugzwang', owner: a.owner, mode: 'sebelum', duration: 'round' });
         events.push({ type: 'info', player: a.owner, msg: `⏳ Zugzwang is now active for one round!` });
       } else if (a.type === 'stalemate') {
-        addOrRefreshEffect(s, { type: 'stalemate', owner: a.owner, mode: 'before', duration: 'round' });
+        addOrRefreshEffect(s, { type: 'stalemate', owner: a.owner, mode: 'sebelum', duration: 'round' });
         events.push({ type: 'info', player: a.owner, msg: `🧊 Stalemate! All card effects & markers are frozen for one round.` });
       }
     }
