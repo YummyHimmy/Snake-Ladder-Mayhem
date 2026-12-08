@@ -8,112 +8,32 @@
    ===================================================================== */
 
 //#ENGINE_START
-const MAX_PLAYERS = 5;
-const BOUNCE_BACK = true;                 // overshooting the finish bounces you back instead of finishing
-const TURN_MS = 25000;
-const HAND_CAP = 8;                       // assumption: hand size limit so the UI stays readable
-const COLORS = ['#ef476f', '#4cc9f0', '#06d6a0', '#ffd166', '#b388ff'];
-const FIB_FACES = [1, 1, 2, 3, 5, 8];
-const MODES = {
-  quick:   { n: 6,  cards: 2, giveAll: true,  giveOn: [] },
-  classic: { n: 10, cards: 3, giveAll: false, giveOn: [2, 3, 5] }
-};
-const CUSTOM_N = [6, 8, 10, 12, 14], CUSTOM_M = [1, 2, 3, 4, 5], CUSTOM_X = [1, 2, 3, 4, 5, 6, 8];
-const BOT_NAMES = ['Ada Bot', 'Turing Bot', 'Hopper Bot', 'Lovelace Bot', 'Knuth Bot'];
-
-// timing: 'before' = effect includes the card player's own move, 'after' = starts after their move.
-// Temporary effects last "one whole turn" = one full round, i.e. until the card player's next turn.
-// Permanent board edits (hercules/jacob = before, hydras/seeYouLadder = after) are applied immediately / after the move.
-const CARDS = {
-  goalposts:     { name: 'Moving the goalposts',      icon: '🥅', timing: 'before', target: 'none',   desc: 'The finish tile moves like a player.' },
-  swap:          { name: 'Putting you in my shoes',   icon: '🔀', timing: 'before', target: 'player', desc: 'Swap places with another player.' },
-  playLater:     { name: 'Play later',                icon: '⏭️', timing: 'before', target: 'player', desc: 'Chosen player skips their next turn.' },
-  extinction:    { name: 'Extinction',                icon: '☄️', timing: 'before', target: 'none',   desc: 'All snakes vanish for one round, including your move.' },
-  noWayUp:       { name: 'No way up',                 icon: '🚫', timing: 'after',  target: 'none',   desc: 'All ladders vanish for one round, after your move.' },
-  snakeNoLadder: { name: 'Snake no ladder',           icon: '🐍', timing: 'after',  target: 'none',   desc: 'Ladders turn into snakes for one round, after your move.' },
-  justLadder:    { name: 'Just ladder',               icon: '🪜', timing: 'before', target: 'none',   desc: 'Snakes turn into ladders for one round, including your move.' },
-  nothingness:   { name: 'Nothingness',               icon: '🕳️', timing: 'before', target: 'none',   desc: 'Every snake and ladder vanishes for one round, including your move.' },
-  hercules:      { name: 'Hercules Sword',            icon: '🗡️', timing: 'before', target: 'snake',  desc: 'Permanently remove one snake before you move.' },
-  hydras:        { name: 'Hydras',                    icon: '🐉', timing: 'after',  target: 'none',   desc: 'Permanently add a new snake after you move.' },
-  seeYouLadder:  { name: 'See you ladder!',           icon: '👋', timing: 'after',  target: 'ladder', desc: 'Permanently remove one ladder after you move.' },
-  jacob:         { name: "I'm Jacob",                 icon: '🧗', timing: 'before', target: 'none',   desc: 'Permanently add a new ladder before you move.' },
-  fibonacci:     { name: 'Fibonacci',                 icon: '🌀', timing: 'before', target: 'none',   desc: 'The die shows 1, 1, 2, 3, 5, 8 for one round.' },
-  wishBack:      { name: 'Wish I could turn back time', icon: '⏪', timing: 'before', target: 'none', desc: 'Die results move players backward for one round.' }
-};
-const CARD_IDS = Object.keys(CARDS);
+const {
+  MAX_PLAYERS, BOUNCE_BACK, TURN_MS, REACTION_MS, HAND_CAP, COLORS, FIB_FACES,
+  MODES, CUSTOM_N, CUSTOM_M, CUSTOM_X, BOT_NAMES, drawWeightedCard,
+  clone, genJump, genBoard, usedTiles, rollOff,
+  isStalemateActive, isPinned, isZugzwang, getLeadingActiveOpponents,
+  getEffectiveBoard, getValidTargetsForCard, validateCard: rulesValidateCard,
+  consumePlayedCard, applyCard: rulesApplyCard, stepTurnStart, stepPassivePawn,
+  stepDiceAndMove, stepAfterMove, stepAdvanceTurn
+} = Rules;
 
 const rand = n => Math.floor(Math.random() * n);
 const pick = a => a[rand(a.length)];
-const clone = o => JSON.parse(JSON.stringify(o));
-const rowOf = (t, n) => Math.floor((t - 1) / n);
-
-/* ---------- board generation ---------- */
-function genJump(total, n, used, kind, finish) {
-  const hi = (finish || total) - 1;
-  if (hi < 4) return null;
-  for (let k = 0; k < 300; k++) {
-    const a = 2 + rand(hi - 1), b = 2 + rand(hi - 1);
-    if (a === b || used.has(a) || used.has(b)) continue;
-    const lo = Math.min(a, b), up = Math.max(a, b);
-    if (rowOf(up, n) - rowOf(lo, n) < 1 || up - lo < Math.ceil(n / 2)) continue;
-    used.add(a); used.add(b);
-    return kind === 'snake' ? { from: up, to: lo } : { from: lo, to: up };
-  }
-  return null;
-}
-function genBoard(n) {
-  const total = n * n, count = Math.max(3, Math.floor(n * 0.7));
-  const used = new Set([1, total]);
-  const snakes = [], ladders = [];
-  for (let i = 0; i < count; i++) {
-    const s = genJump(total, n, used, 'snake'); if (s) snakes.push(s);
-    const l = genJump(total, n, used, 'ladder'); if (l) ladders.push(l);
-  }
-  return { n, total, snakes, ladders, finish: total };
-}
-function usedTiles(B) {
-  const u = new Set([1, B.total, B.finish]);
-  B.snakes.concat(B.ladders).forEach(j => { u.add(j.from); u.add(j.to); });
-  return u;
-}
-
-/* snakes/ladders that apply to `moverId` right now, after all active card effects */
-function effectiveJumps(s, moverId) {
-  const fx = s.effects.filter(e => e.mode === 'before' || e.owner !== moverId).map(e => e.type);
-  const has = t => fx.includes(t);
-  const inv = a => a.map(j => ({ from: j.to, to: j.from }));
-  const so = s.board.snakes, lo = s.board.ladders;
-  const s2l = has('justLadder'), l2s = has('snakeNoLadder');
-  let S = [].concat(s2l ? [] : so, l2s ? inv(lo) : []);
-  let L = [].concat(l2s ? [] : lo, s2l ? inv(so) : []);
-  if (has('nothingness')) { S = []; L = []; }
-  if (has('extinction')) S = [];
-  if (has('noWayUp')) L = [];
-  return { S, L, fx };
-}
-
-function rollOff(ids, rounds) {                    // highest first; ties re-roll among themselves
-  const r = ids.map(id => ({ id, value: 1 + rand(6) }));
-  rounds.push(r);
-  const vals = [...new Set(r.map(x => x.value))].sort((a, b) => b - a);
-  const out = [];
-  for (const v of vals) {
-    const grp = r.filter(x => x.value === v).map(x => x.id);
-    out.push(...(grp.length === 1 ? grp : rollOff(grp, rounds)));
-  }
-  return out;
-}
+const effectiveJumps = (s, moverId) => getEffectiveBoard(s, moverId);
 
 class Game {
   constructor(hooks) {
     this.hooks = hooks;            // { emit(evt) }
-    this.seq = 0; this.busy = false; this.timer = null; this.deadline = 0;
+    this.seq = 0; this.busy = false; this.timer = null; this.reactTimer = null; this.botReactTimer = null;
+    this.deadline = 0; this.pausedTurnLeft = 0;
     this.speed = 1; this.botFor = -1; this.nextId = 1;
     this.custom = { n: 8, cards: 3, giveOn: [6] };
     this.s = {
       phase: 'lobby', hostId: null, config: Object.assign({ mode: 'quick' }, clone(MODES.quick)),
       players: [], order: [], turnIdx: 0, turnNo: 0, cardUsed: false, armed: null,
-      effects: [], pending: [], board: null, lastRoll: null, turnRoll: null,
+      effects: [], pending: [], tileMarkers: { outposts: [], openFile: null, breakthrough: null },
+      reaction: null, board: null, lastRoll: null, turnRoll: null,
       finishedOrder: [], ranking: [], busy: false, timerLeft: 0
     };
   }
@@ -146,10 +66,16 @@ class Game {
     c.giveOn = c.giveOn.includes(x) ? c.giveOn.filter(v => v !== x) : [...c.giveOn, x].sort((a, b) => a - b);
     this.setMode('custom');
   }
+  availablePieces(excludePid = null) {
+    const taken = new Set(this.s.players.filter(p => p.id !== excludePid && p.piece).map(p => p.piece));
+    return PIECE_IDS.filter(id => !taken.has(id));
+  }
   addPlayer(name, isBot) {
     const s = this.s; if (s.players.length >= MAX_PLAYERS) return null;
     const used = new Set(s.players.map(p => p.colorIdx)); let ci = 0; while (used.has(ci)) ci++;
-    const p = { id: 'p' + (this.nextId++), name, isBot: !!isBot, colorIdx: ci, pos: 0, finished: false, rank: 0, skip: false, cards: [] };
+    const avail = this.availablePieces();
+    const piece = isBot ? (avail.length ? pick(avail) : null) : null;
+    const p = { id: 'p' + (this.nextId++), name, isBot: !!isBot, colorIdx: ci, piece, pos: 0, finished: false, rank: 0, skip: false, prevDie: null, cards: [] };
     s.players.push(p); return p;
   }
   addBot() {
@@ -157,6 +83,30 @@ class Game {
     return this.addPlayer(BOT_NAMES.find(n => !names.has(n)) || 'Bot', true);
   }
   removePlayer(id) { this.s.players = this.s.players.filter(p => p.id !== id); }
+  pickPiece(pid, pieceId) {
+    if (this.s.phase !== 'lobby') return 'Cannot change piece after game started';
+    if (!PIECES[pieceId]) return 'Unknown piece';
+    const p = this.byId(pid);
+    if (!p) return 'Player not found';
+    if (this.s.players.some(other => other.id !== pid && other.piece === pieceId)) return 'That piece is already taken';
+    p.piece = pieceId;
+    return null;
+  }
+  assignRemainingPieces() {
+    const seen = new Set();
+    // Validate uniqueness first; duplicate or invalid pieces get cleared
+    this.s.players.forEach(p => {
+      if (p.piece && PIECES[p.piece] && !seen.has(p.piece)) seen.add(p.piece);
+      else p.piece = null;
+    });
+    const avail = PIECE_IDS.filter(id => !seen.has(id));
+    this.s.players.forEach(p => {
+      if (!p.piece && avail.length) {
+        const idx = rand(avail.length);
+        p.piece = avail.splice(idx, 1)[0];
+      }
+    });
+  }
 
   startGame() {                                    // returns error string or null
     const s = this.s;
@@ -168,11 +118,13 @@ class Game {
   async runStart() {
     const s = this.s, cfg = s.config;
     this.busy = true;
+    this.assignRemainingPieces();
     s.board = genBoard(cfg.n);
-    s.effects = []; s.pending = []; s.finishedOrder = []; s.ranking = []; s.armed = null; s.lastRoll = null; s.turnRoll = null;
+    s.effects = []; s.pending = []; s.tileMarkers = { outposts: [], openFile: null, breakthrough: null };
+    s.reaction = null; s.finishedOrder = []; s.ranking = []; s.armed = null; s.lastRoll = null; s.turnRoll = null;
     s.players.forEach(p => {
-      p.pos = 0; p.finished = false; p.rank = 0; p.skip = false; p.cards = [];
-      for (let i = 0; i < cfg.cards; i++) p.cards.push(pick(CARD_IDS));
+      p.pos = 0; p.finished = false; p.rank = 0; p.skip = false; p.prevDie = null; p.cards = [];
+      for (let i = 0; i < cfg.cards; i++) p.cards.push(drawWeightedCard());
     });
     const rounds = [];
     s.order = rollOff(s.players.map(p => p.id), rounds);
@@ -184,40 +136,73 @@ class Game {
     this.startTurn();
   }
   toLobby() {
-    const s = this.s; clearTimeout(this.timer); this.deadline = 0; this.busy = false;
-    s.phase = 'lobby'; s.board = null; s.effects = []; s.pending = []; s.order = []; s.finishedOrder = []; s.ranking = [];
-    s.players.forEach(p => { p.pos = 0; p.finished = false; p.rank = 0; p.skip = false; p.cards = []; });
+    const s = this.s; clearTimeout(this.timer); clearTimeout(this.reactTimer); clearTimeout(this.botReactTimer);
+    this.deadline = 0; this.busy = false;
+    s.phase = 'lobby'; s.board = null; s.effects = []; s.pending = [];
+    s.tileMarkers = { outposts: [], openFile: null, breakthrough: null }; s.reaction = null;
+    s.order = []; s.finishedOrder = []; s.ranking = [];
+    s.players.forEach(p => { p.pos = 0; p.finished = false; p.rank = 0; p.skip = false; p.prevDie = null; p.cards = []; });
     this.emit('LOBBY', { msg: 'Back in the lobby' });
   }
 
   /* ----- turn flow ----- */
   startTurn() {
     const s = this.s, p = this.cur();
-    s.cardUsed = false; s.turnRoll = null; s.armed = null;
+    const s0 = stepTurnStart(s);
+    s0.events.forEach(ev => {
+      if (ev.type === 'effects_end') this.emit('EFFECTS_END', { msg: ev.msg });
+    });
     this.deadline = Date.now() + TURN_MS;
     this.emit('TURN', { playerId: p.id, msg: `${p.name}'s turn` });
+
+    const s1 = stepPassivePawn(s);
+    s1.events.forEach(ev => {
+      if (ev.type === 'passive') this.emit('PASSIVE', { playerId: ev.player, piece: ev.piece, msg: ev.msg });
+      if (ev.type === 'move') this.emit('MOVE', { playerId: ev.player, from: ev.from, to: ev.to, nonDice: true });
+    });
+
     clearTimeout(this.timer);
     if (p.isBot) this.scheduleBot();
     else this.timer = setTimeout(() => this.onTimeout(), TURN_MS * this.speed);
   }
   onTimeout() {
-    if (this.busy || this.s.phase !== 'playing') return;
+    if (this.busy || this.s.phase !== 'playing' || this.s.reaction) return;
     const p = this.cur();
+    if (!this.s.cardUsed && isZugzwang(this.s, p.id)) {
+      const act = this.botPickCard(p, true);
+      if (act) this.useCard(p.id, act);
+      if (this.s.reaction) return; // wait for reaction window before rolling
+    }
     (p.finished ? this.endTurn() : this.doRoll()).catch(e => console.error(e));
   }
-  canAct(pid) { return this.s.phase === 'playing' && !this.busy && this.cur().id === pid; }
+  canAct(pid) { return this.s.phase === 'playing' && !this.busy && !this.s.reaction && this.cur().id === pid; }
+
+  mustPlayZugzwang(pid) {
+    if (this.s.cardUsed || !isZugzwang(this.s, pid)) return false;
+    const p = this.byId(pid);
+    return !!(p && p.cards.some(cid => getValidTargetsForCard(this.s, p, cid).valid));
+  }
 
   handleIntent(pid, msg) {                         // returns error string or null
     const s = this.s;
     if (!msg || typeof msg.t !== 'string') return 'Bad message';
     switch (msg.t) {
+      case 'PICK_PIECE': {
+        const err = this.pickPiece(pid, msg.piece);
+        if (err) return err;
+        this.emit('LOBBY', {});
+        return null;
+      }
+      case 'ZWISCHENZUG': return this.onZwischenzug(pid);
       case 'ROLL':
         if (!this.canAct(pid)) return 'Not your turn';
         if (this.cur().finished) return 'You already finished';
+        if (this.mustPlayZugzwang(pid)) return 'Zugzwang: you must play a valid card first!';
         this.doRoll().catch(e => console.error(e)); return null;
       case 'USE_CARD': return this.useCard(pid, msg);
       case 'END_CARD_PHASE':
         if (!this.canAct(pid)) return 'Not your turn';
+        if (this.mustPlayZugzwang(pid)) return 'Zugzwang: you must play a valid card first!';
         if (this.cur().finished) this.endTurn().catch(e => console.error(e));
         else { s.cardUsed = true; this.emit('CARDS_DONE', {}); }
         return null;
@@ -225,29 +210,8 @@ class Game {
     }
   }
 
-  validateCard(p, cardId, target, tile) {
-    const s = this.s, B = s.board, def = CARDS[cardId];
-    if (def.target === 'player') {
-      const t = this.byId(target);
-      if (!t || t.id === p.id) return 'Choose another player';
-      if (t.finished) return 'That player already finished';
-      if (cardId === 'playLater' && t.skip) return 'That player is already skipped';
-    }
-    if (cardId === 'swap' && p.finished) return 'Finished players cannot swap';
-    if (cardId === 'goalposts' && p.finished) return 'The goalposts move with your die roll';
-    if (cardId === 'hercules') {
-      const sn = B.snakes;
-      if (!sn.length) return 'There are no snakes to remove';
-      if (tile != null && !sn.some(j => j.from === tile)) return 'Pick a snake head';
-    }
-    if (cardId === 'seeYouLadder') {
-      const ls = B.ladders;
-      if (!ls.length) return 'There are no ladders to remove';
-      if (tile != null && !ls.some(j => j.from === tile)) return 'Pick a ladder foot';
-    }
-    if (cardId === 'hydras' && !genJump(B.total, B.n, usedTiles(B), 'snake')) return 'No room for another snake';
-    if (cardId === 'jacob' && !genJump(B.total, B.n, usedTiles(B), 'ladder')) return 'No room for another ladder';
-    return null;
+  validateCard(p, cardId, target, tile, targets, discardCard) {
+    return rulesValidateCard(this.s, p, cardId, target, tile, targets, discardCard);
   }
   useCard(pid, m) {
     const s = this.s;
@@ -256,177 +220,197 @@ class Game {
     if (s.cardUsed) return 'You already used your card phase this turn';
     const idx = p.cards.indexOf(m.cardId);
     if (idx < 0 || !CARDS[m.cardId]) return 'You do not hold that card';
-    const err = this.validateCard(p, m.cardId, m.target, m.tile);
+    const err = this.validateCard(p, m.cardId, m.target, m.tile, m.targets, m.discardCard);
     if (err) return err;
-    p.cards.splice(idx, 1);
-    s.cardUsed = true;
-    this.applyCard(p, m.cardId, m.target, m.tile);
+
+    const otherHolders = !isStalemateActive(s)
+      ? s.players.filter(o => o.id !== pid && o.cards.includes('zwischenzug'))
+      : [];
+
+    if (otherHolders.length) {
+      // Open 5s Zwischenzug reaction window; pause 25s turn timer
+      this.pausedTurnLeft = this.deadline ? Math.max(1000, this.deadline - Date.now()) : TURN_MS;
+      clearTimeout(this.timer);
+      this.deadline = 0;
+
+      const mult = consumePlayedCard(s, pid, m.cardId, m.discardCard || null);
+      s.reaction = {
+        playerId: pid,
+        cardId: m.cardId,
+        target: m.target || null,
+        targets: m.targets || null,
+        tile: m.tile ?? null,
+        discardCard: m.discardCard || null,
+        mult,
+        deadline: Date.now() + REACTION_MS
+      };
+      this.emit('REACTION_OPEN', {
+        playerId: pid,
+        cardId: m.cardId,
+        msg: `⏳ ${p.name} played “${CARDS[m.cardId].name}” — Resolving…`
+      });
+
+      clearTimeout(this.reactTimer);
+      this.reactTimer = setTimeout(() => this.resolveReaction(null), REACTION_MS * this.speed);
+
+      // Bots holding Zwischenzug: 40% chance to counter if targeted or harmed
+      const botReactors = otherHolders.filter(o => o.isBot && this.botShouldCounter(o, s.reaction));
+      if (botReactors.length) {
+        const chosenBot = pick(botReactors);
+        clearTimeout(this.botReactTimer);
+        this.botReactTimer = setTimeout(() => {
+          if (this.s.reaction) this.onZwischenzug(chosenBot.id);
+        }, (900 + rand(1500)) * this.speed);
+      }
+      return null;
+    }
+
+    this.applyResolvedCard(pid, m.cardId, m.target, m.tile, { targets: m.targets, discardCard: m.discardCard });
     return null;
   }
-  applyCard(p, id, target, tile) {
-    const s = this.s, B = s.board, def = CARDS[id];
-    let msg = `${def.icon} ${p.name} played “${def.name}”`;
-    switch (id) {
-      case 'goalposts': s.armed = p.id; msg += ' — the finish will shift when they roll!'; break;
-      case 'swap': {
-        const t = this.byId(target); [p.pos, t.pos] = [t.pos, p.pos];
-        msg += ` and swapped places with ${t.name}`; break;
+
+  botShouldCounter(bot, rx) {
+    if (Math.random() >= 0.4) return false;
+    if (rx.target === bot.id) return true;
+    if (Array.isArray(rx.targets) && rx.targets.includes(bot.id)) return true;
+    const harmfulAll = ['gambit', 'checkmate', 'perpetualCheck', 'pawnStorm', 'endgame', 'zugzwang', 'stalemate', 'wishBack', 'snakeNoLadder'];
+    if (harmfulAll.includes(rx.cardId)) return true;
+    return false;
+  }
+
+  onZwischenzug(pid) {
+    const s = this.s;
+    if (s.phase !== 'playing' || !s.reaction) return 'No card is resolving right now';
+    if (pid === s.reaction.playerId) return 'Cannot counter your own card';
+    const reactor = this.byId(pid);
+    if (!reactor || !reactor.cards.includes('zwischenzug')) return 'You do not hold Zwischenzug';
+    this.resolveReaction(pid);
+    return null;
+  }
+
+  resolveReaction(reactorPid) {
+    const s = this.s, rx = s.reaction;
+    if (!rx) return;
+    clearTimeout(this.reactTimer);
+    clearTimeout(this.botReactTimer);
+    s.reaction = null;
+
+    if (reactorPid) {
+      const reactor = this.byId(reactorPid);
+      if (reactor) {
+        const zi = reactor.cards.indexOf('zwischenzug');
+        if (zi >= 0) reactor.cards.splice(zi, 1);
+        const owner = this.byId(rx.playerId);
+        this.emit('ZWISCHENZUG', {
+          playerId: reactorPid,
+          cancelledPlayer: rx.playerId,
+          cardId: rx.cardId,
+          msg: `✋ ${reactor.name} countered ${owner ? owner.name : 'player'}'s “${CARDS[rx.cardId].name}” with Zwischenzug!`
+        });
       }
-      case 'playLater': { const t = this.byId(target); t.skip = true; msg += ` — ${t.name} skips their next turn`; break; }
-      case 'hercules': this.removeJump(B.snakes, tile, B); msg += ' — a snake is gone'; break;
-      case 'jacob': { const l = genJump(B.total, B.n, usedTiles(B), 'ladder'); if (l) B.ladders.push(l); msg += ' — a new ladder appears'; break; }
-      case 'hydras': case 'seeYouLadder':
-        s.pending.push({ type: id, owner: p.id, tile }); msg += ' (takes effect after their move)'; break;
-      default: s.effects.push({ type: id, owner: p.id, mode: def.timing });
-    }
-    this.emit('CARD', { playerId: p.id, cardId: id, msg });
-  }
-  removeJump(list, tile, B) {
-    const cands = list;
-    const j = cands.find(x => x.from === tile) || pick(cands);
-    if (j) list.splice(list.indexOf(j), 1);
-  }
-  applyPending(a) {
-    const B = this.s.board, p = this.byId(a.owner);
-    let msg;
-    if (a.type === 'hydras') {
-      const sn = genJump(B.total, B.n, usedTiles(B), 'snake');
-      if (sn) B.snakes.push(sn);
-      msg = `🐉 A new snake rises (${p.name}'s Hydras)`;
     } else {
-      this.removeJump(B.ladders, a.tile, B);
-      msg = `👋 A ladder is gone (${p.name}'s “See you ladder!”)`;
+      this.applyResolvedCard(rx.playerId, rx.cardId, rx.target, rx.tile, {
+        alreadyConsumed: true,
+        mult: rx.mult,
+        targets: rx.targets,
+        discardCard: rx.discardCard
+      });
     }
-    this.emit('BOARD', { msg });
+
+    // Resume turn timer
+    const cur = this.cur();
+    this.deadline = Date.now() + (this.pausedTurnLeft || TURN_MS);
+    if (cur && cur.isBot) {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        if (!this.busy && this.s.phase === 'playing') {
+          (cur.finished ? this.endTurn() : this.doRoll()).catch(e => console.error(e));
+        }
+      }, 900 * this.speed);
+    } else {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.onTimeout(), (this.pausedTurnLeft || TURN_MS) * this.speed);
+      this.emit('CARDS_DONE', {});
+    }
+  }
+
+  applyResolvedCard(pid, cardId, target, tile, extra = {}) {
+    const res = rulesApplyCard(this.s, pid, cardId, target, tile, undefined, extra);
+    res.events.forEach(ev => {
+      if (ev.type === 'card') this.emit('CARD', { playerId: ev.player, cardId: ev.cardId, msg: ev.msg });
+      if (ev.type === 'move') this.emit('MOVE', { playerId: ev.player, from: ev.from, to: ev.to, nonDice: true });
+      if (ev.type === 'card_gained') this.emit('CARD_GAINED', { playerId: ev.player, msg: ev.msg });
+      if (ev.type === 'card_burned') this.emit('CARD_BURNED', { playerId: ev.player, msg: ev.msg });
+      if (ev.type === 'info') this.emit('INFO', { msg: ev.msg });
+    });
   }
 
   async doRoll() {
     if (this.busy || this.s.phase !== 'playing') return;
     this.busy = true; clearTimeout(this.timer); this.deadline = 0;
-    const s = this.s, p = this.cur();
-    const fx = effectiveJumps(s, p.id).fx;
-    const fib = fx.includes('fibonacci'), back = fx.includes('wishBack');
-    const value = pick(fib ? FIB_FACES : [1, 2, 3, 4, 5, 6]);
-    s.turnRoll = value; s.lastRoll = { playerId: p.id, value };
-    this.emit('ROLL', { playerId: p.id, value, msg: `🎲 ${p.name} rolled ${value}${fib ? ' (Fibonacci die)' : ''}${back ? ' — moving BACK' : ''}` });
-    await this.sleep(1200);
-
-    const B = s.board;
-    if (s.armed === p.id) {                         // Moving the goalposts: the finish tile moves like a player
-      const J0 = effectiveJumps(s, p.id), f0 = B.finish;
-      let nf;
-      if (back) nf = Math.max(1, f0 - value);       // "Wish I could turn back time": finish goes backward
-      else {                                        // normally forward, bouncing off the end of the board
-        nf = f0 + value;
-        if (nf > B.total) nf = Math.max(1, B.total - (nf - B.total));
-      }
-      let note = '';
-      const fj = J0.L.find(j => j.from === nf) || J0.S.find(j => j.from === nf);   // it follows snakes and ladders too
-      if (fj) { note = ` and slides ${nf} → ${fj.to} on a ${J0.L.includes(fj) ? 'ladder' : 'snake'}`; nf = fj.to; }
-      B.finish = nf; s.armed = null;
-      this.emit('GOALPOSTS', { finish: nf, msg: `🥅 The finish tile moves ${back ? 'back' : 'forward'} (${f0} → ${nf})${note}` });
-      await this.sleep(1000);
-      await this.settleFinishers();                 // anyone standing on the new finish tile has reached it
-    }
-
-    if (!p.finished) {
-      const J = effectiveJumps(s, p.id);
-      const from = p.pos;
-      let to = back ? Math.max(0, from - value) : from + value;
-      let bounceTile = null;
-      if (!back && from > B.finish) {                  // already past the finish: keep moving, bouncing off the END of the board.
-        if (to > B.total) { bounceTile = B.total; to = BOUNCE_BACK ? Math.max(0, B.total - (to - B.total)) : B.total; }   // Forward moves can't win from here; snakes or turning back time bring you down to it.
-      } else if (!back && to > B.finish) {             // overshooting the finish bounces you back
-        if (BOUNCE_BACK) { bounceTile = B.finish; to = Math.max(0, B.finish - (to - B.finish)); } else to = B.finish;
-      }
-      p.pos = to;
-      this.emit('MOVE', { playerId: p.id, from, to, bounceAt: bounceTile, msg: bounceTile != null ? `↩️ ${p.name} bounced off ${bounceTile === B.total && from > B.finish ? 'the end of the board' : 'the finish'} back to ${to}` : '' });
-      await this.sleep(250 + (bounceTile != null ? (bounceTile - from) + (bounceTile - to) : Math.abs(to - from)) * 130);   // leave time for the hops
-      if (to > 0 && to === B.finish) await this.finishPlayer(p);
-      else if (to > 0) {
-        const lad = J.L.find(j => j.from === to), snk = J.S.find(j => j.from === to), jmp = lad || snk;
-        if (jmp) {
-          const dest = jmp.to;
-          p.pos = dest;
-          this.emit('JUMP', { playerId: p.id, kind: lad ? 'ladder' : 'snake', from: to, to: dest,
-            msg: `${lad ? '🪜' : '🐍'} ${p.name} hit a ${lad ? 'ladder' : 'snake'}: ${to} → ${dest}` });
-          await this.sleep(1000);
-          if (dest === B.finish) await this.finishPlayer(p);
-        }
+    const res = stepDiceAndMove(this.s);
+    for (const ev of res.events) {
+      if (ev.type === 'roll') {
+        this.emit('ROLL', { playerId: ev.player, value: ev.value, msg: ev.msg });
+        await this.sleep(1200);
+      } else if (ev.type === 'passive') {
+        this.emit('PASSIVE', { playerId: ev.player, piece: ev.piece, msg: ev.msg });
+      } else if (ev.type === 'goalposts') {
+        this.emit('GOALPOSTS', { finish: ev.finish, msg: ev.msg });
+        await this.sleep(1000);
+      } else if (ev.type === 'move') {
+        this.emit('MOVE', { playerId: ev.player, from: ev.from, to: ev.to, bounceAt: ev.bounceAt, msg: ev.msg });
+        const dist = ev.bounceAt != null ? (ev.bounceAt - ev.from) + (ev.bounceAt - ev.to) : Math.abs(ev.to - ev.from);
+        await this.sleep(250 + dist * 130);
+      } else if (ev.type === 'jump') {
+        this.emit('JUMP', { playerId: ev.player, kind: ev.kind, from: ev.from, to: ev.to, msg: ev.msg });
+        await this.sleep(1000);
+      } else if (ev.type === 'finish') {
+        this.emit('FINISH', { playerId: ev.player, rank: ev.rank, msg: ev.msg });
+        await this.sleep(900);
+      } else if (ev.type === 'info') {
+        this.emit('INFO', { msg: ev.msg });
       }
     }
     await this.endTurn();
-  }
-  async settleFinishers() {                          // everyone standing exactly on the finish tile finishes
-    const s = this.s;
-    for (const id of s.order) {
-      const q = this.byId(id);
-      if (!q.finished && q.pos > 0 && q.pos === s.board.finish) await this.finishPlayer(q);
-    }
-  }
-  async finishPlayer(p) {
-    const s = this.s;
-    p.finished = true; s.finishedOrder.push(p.id); p.rank = s.finishedOrder.length;
-    this.emit('FINISH', { playerId: p.id, rank: p.rank, msg: `🏁 ${p.name} finished in place #${p.rank}!` });
-    await this.sleep(900);
   }
 
   async endTurn() {
     const s = this.s;
     this.busy = true; clearTimeout(this.timer); this.deadline = 0;
-    const p = this.cur();
-    if (s.finishedOrder.length >= s.players.length - 1) return this.endGame();
-    // deadlock breaker: if every remaining player is past the finish, nobody could ever reach it
-    const live = s.players.filter(x => !x.finished);
-    if (live.every(x => x.pos > s.board.finish)) {
-      const nf = Math.min(...live.map(x => x.pos));
-      s.board.finish = nf;
-      this.emit('GOALPOSTS', { finish: nf, msg: `🥅 Everyone left is past the finish — it springs forward to tile ${nf}` });
-      await this.sleep(900);
-      await this.settleFinishers();
-      if (s.finishedOrder.length >= s.players.length - 1) return this.endGame();
-    }
-
-    const mine = s.pending.filter(x => x.owner === p.id);
-    s.pending = s.pending.filter(x => x.owner !== p.id);
-    for (const a of mine) { this.applyPending(a); await this.sleep(800); }
-    s.armed = null;
-
-    const cfg = s.config;
-    if ((cfg.giveAll || (s.turnRoll != null && cfg.giveOn.includes(s.turnRoll))) && p.cards.length < HAND_CAP) {
-      p.cards.push(pick(CARD_IDS));
-      this.emit('CARD_GAINED', { playerId: p.id, msg: `🃏 ${p.name} drew a power-up card` });
-      await this.sleep(500);
-    }
-    await this.advance();
-    this.busy = false;
-    this.startTurn();
-  }
-  async advance() {
-    const s = this.s; let skipped, guard = 0;
-    do {
-      s.turnIdx = (s.turnIdx + 1) % s.order.length;
-      const pl = this.cur();
-      const gone = s.effects.filter(e => e.owner === pl.id);
-      if (gone.length) {
-        s.effects = s.effects.filter(e => e.owner !== pl.id);
-        this.emit('EFFECTS_END', { msg: `⌛ ${pl.name}'s card effect${gone.length > 1 ? 's' : ''} wore off` });
+    const sa = stepAfterMove(s);
+    for (const ev of sa.events) {
+      if (ev.type === 'goalposts') {
+        this.emit('GOALPOSTS', { finish: ev.finish, msg: ev.msg });
+        await this.sleep(900);
+      } else if (ev.type === 'finish') {
+        this.emit('FINISH', { playerId: ev.player, rank: ev.rank, msg: ev.msg });
+        await this.sleep(900);
+      } else if (ev.type === 'card_gained') {
+        this.emit('CARD_GAINED', { playerId: ev.player, msg: ev.msg });
+        await this.sleep(500);
+      } else if (ev.type === 'card_burned') {
+        this.emit('CARD_BURNED', { playerId: ev.player, msg: ev.msg });
+        await this.sleep(400);
+      } else if (ev.type === 'board') {
+        this.emit('BOARD', { msg: ev.msg });
+        await this.sleep(800);
+      } else if (ev.type === 'game_over') {
+        this.busy = false;
+        this.emit('GAME_OVER', { msg: ev.msg });
+        return;
       }
-      skipped = false;
-      if (pl.skip) {
-        pl.skip = false; skipped = true;
-        this.emit('SKIP', { playerId: pl.id, msg: `⏭️ ${pl.name}'s turn is skipped` });
+    }
+
+    const sv = stepAdvanceTurn(s);
+    for (const ev of sv.events) {
+      if (ev.type === 'skip') {
+        this.emit('SKIP', { playerId: ev.player, msg: ev.msg });
         await this.sleep(800);
       }
-    } while (skipped && ++guard < 20);
-    s.turnNo++;
-  }
-  endGame() {
-    const s = this.s;
-    s.players.filter(p => !p.finished).forEach(p => { p.finished = true; s.finishedOrder.push(p.id); p.rank = s.finishedOrder.length; p.lastPlace = true; });
-    s.ranking = [...s.finishedOrder]; s.phase = 'ended';
-    clearTimeout(this.timer); this.deadline = 0; this.busy = false;
-    this.emit('GAME_OVER', { msg: 'Game over!' });
+    }
+    this.busy = false;
+    this.startTurn();
   }
 
   /* ----- bots ----- */
@@ -443,37 +427,67 @@ class Game {
   }
   async botTurn() {
     const s = this.s;
-    if (this.busy || s.phase !== 'playing') return;
+    if (this.busy || s.phase !== 'playing' || s.reaction) return;
     const p = this.cur(); if (!p.isBot) return;
-    if (!s.cardUsed && p.cards.length && Math.random() < 0.6) {
-      const act = this.botPickCard(p);
-      if (act) { this.useCard(p.id, act); await this.sleep(1100); }
+    const mustPlay = !s.cardUsed && isZugzwang(s, p.id);
+    if (!s.cardUsed && p.cards.length && (mustPlay || Math.random() < 0.6)) {
+      const act = this.botPickCard(p, mustPlay);
+      if (act) {
+        this.useCard(p.id, act);
+        if (this.s.reaction) return; // resolveReaction will continue the bot's turn
+        await this.sleep(1100);
+      }
     }
-    if (this.busy || s.phase !== 'playing') return;
+    if (this.busy || s.phase !== 'playing' || this.s.reaction) return;
     if (p.finished) await this.endTurn(); else await this.doRoll();
   }
-  botPickCard(p) {
+  botPickCard(p, forced = false) {
     const s = this.s, B = s.board;
+    if (isPinned(s, p.id)) return null;
+    if (!forced && isStalemateActive(s)) return null;
     const others = s.players.filter(x => x.id !== p.id && !x.finished);
     const leader = [...others].sort((a, b) => b.pos - a.pos)[0];
     const opts = [];
     for (const cid of new Set(p.cards)) {
       const def = CARDS[cid], act = { t: 'USE_CARD', cardId: cid };
+      if (!def || def.timing === 'reaction') continue;
       if (def.target === 'player') {
-        if (!others.length) continue;
-        if (cid === 'swap') { if (!leader || leader.pos <= p.pos + 3) continue; act.target = leader.id; }
-        else act.target = (leader || pick(others)).id;
+        const chk = getValidTargetsForCard(s, p, cid);
+        if (!chk.valid || !chk.targets.length) continue;
+        if (cid === 'swap') { if (!forced && (!leader || leader.pos <= p.pos + 3)) continue; act.target = leader ? leader.id : chk.targets[0]; }
+        else if (cid === 'lucena') {
+          const best = [...chk.targets].sort((a, b) => this.byId(b).pos - this.byId(a).pos)[0];
+          act.target = best;
+        } else {
+          const validLeaders = chk.targets.filter(id => leader && id === leader.id);
+          act.target = validLeaders.length ? validLeaders[0] : pick(chk.targets);
+        }
+      } else if (def.target === 'twoPlayers') {
+        const chk = getValidTargetsForCard(s, p, cid);
+        if (!chk.valid) continue;
+        const sorted = [...chk.targets].sort((a, b) => this.byId(b).pos - this.byId(a).pos);
+        act.targets = sorted.slice(0, Math.min(2, sorted.length));
+      } else if (def.target === 'tile') {
+        if (def.tileKind === 'snake') {
+          const sn = B.snakes; if (!sn.length) continue;
+          const near = sn.filter(j => j.from > p.pos && j.from <= p.pos + 8);
+          act.tile = (near.length ? pick(near) : pick(sn)).from;
+        } else if (def.tileKind === 'ladder') {
+          const ls = B.ladders; if (!ls.length) continue;
+          act.tile = pick(ls).from;
+        } else {
+          const chk = getValidTargetsForCard(s, p, cid);
+          if (!chk.valid || !chk.targets.length) continue;
+          act.tile = pick(chk.targets);
+        }
       }
-      if (def.target === 'snake') {
-        const sn = B.snakes; if (!sn.length) continue;
-        const near = sn.filter(j => j.from > p.pos && j.from <= p.pos + 8);
-        act.tile = (near.length ? pick(near) : pick(sn)).from;
+      if (cid === 'gambit') {
+        const idxSelf = p.cards.indexOf('gambit');
+        const otherCards = p.cards.filter((_, i) => i !== idxSelf);
+        if (!otherCards.length) continue;
+        act.discardCard = otherCards[0];
       }
-      if (def.target === 'ladder') {
-        const ls = B.ladders; if (!ls.length) continue;
-        act.tile = pick(ls).from;
-      }
-      if (this.validateCard(p, cid, act.target, act.tile)) continue;
+      if (this.validateCard(p, cid, act.target, act.tile, act.targets, act.discardCard)) continue;
       opts.push(act);
     }
     return opts.length ? pick(opts) : null;
@@ -775,9 +789,18 @@ function onEvent(evt) {
   if (t === 'TURN') $('overlay').classList.add('hidden');
   if (t === 'ROLL') rollDie(pl.value);
   if (t === 'MOVE') hopToken(pl);
+  if (t === 'PASSIVE') { if (pl.msg) toast(pl.msg); pulsePassiveToken(pl.playerId); }
   if (t === 'CARD' && pl.playerId !== Net.myId) showCardPop(pl);
   if (t === 'GAME_OVER') showResults();
   renderGame();
+}
+function pulsePassiveToken(pid) {
+  const el = UI.tokens[pid];
+  if (!el) return;
+  el.classList.remove('passive-hit');
+  void el.offsetWidth;
+  el.classList.add('passive-hit');
+  setTimeout(() => el.classList.remove('passive-hit'), 700);
 }
 function addLog(msg, cls) {
   const d = document.createElement('div'); d.className = cls || ''; d.textContent = msg;
@@ -791,15 +814,44 @@ function rulesText(c) {
   return `${c.n}×${c.n} board · ${c.cards} starting card${c.cards > 1 ? 's' : ''} · ` +
     (c.giveAll ? 'a new card every turn' : (c.giveOn.length ? `a new card when you roll ${c.giveOn.join(', ')}` : 'no card refills'));
 }
+function pieceBadge(pieceId, cls = 'piece-ico') {
+  const pc = pieceId && PIECES[pieceId];
+  return pc ? `<span class="${cls}" title="${esc(pc.name)}: ${esc(pc.desc)}">${pc.svg}</span>` : '';
+}
 function renderLobby() {
   const host = Net.isHost, c = S.config, dis = host ? '' : 'disabled';
+  const m = me();
   $('pcount').textContent = `(${S.players.length}/${MAX_PLAYERS})`;
-  $('lobbyPlayers').innerHTML = S.players.map(p => `
+  $('lobbyPlayers').innerHTML = S.players.map(p => {
+    const pc = p.piece && PIECES[p.piece];
+    return `
     <div class="prow0"><span class="dot" style="background:${COLORS[p.colorIdx]}"></span>
-      <b style="flex:1">${esc(p.name)}${p.id === Net.myId ? ' <span class="mut">(you)</span>' : ''}</b>
+      ${pieceBadge(p.piece, 'piece-ico sm')}
+      <b style="flex:1">${esc(p.name)}${p.id === Net.myId ? ' <span class="mut">(you)</span>' : ''}${pc ? ` <span class="mut" style="font-weight:400;font-size:13px">· ${esc(pc.name)}</span>` : ''}</b>
       ${p.id === S.hostId ? '<span title="host">👑</span>' : ''}${p.isBot ? '<span title="bot">🤖</span>' : ''}
       ${host && p.isBot ? `<button class="btn alt sm" data-lobby="kick" data-val="${p.id}">✕</button>` : ''}
-    </div>`).join('');
+    </div>`;
+  }).join('');
+
+  const takenByOther = new Set(S.players.filter(p => p.id !== Net.myId && p.piece).map(p => p.piece));
+  const piecePicker = `
+    <div class="lbl" style="margin-top:14px">Choose your Hero (unique per player)</div>
+    <div class="piece-grid">
+      ${PIECE_IDS.map(id => {
+        const pc = PIECES[id], mine = m && m.piece === id, taken = takenByOther.has(id);
+        return `<button class="piece-btn ${mine ? 'on' : ''}" data-piece="${id}" ${taken ? 'disabled' : ''} title="${esc(pc.passiveName)}: ${esc(pc.desc)}">
+          <span class="piece-ico">${pc.svg}</span>
+          <b>${esc(pc.name)}</b>
+          <small>${esc(pc.passiveName)}</small>
+        </button>`;
+      }).join('')}
+    </div>
+    ${m && m.piece && PIECES[m.piece] ? `<div class="rules" style="margin-top:8px;margin-bottom:0"><b>${esc(PIECES[m.piece].name)} — ${esc(PIECES[m.piece].passiveName)}:</b> ${esc(PIECES[m.piece].desc)}</div>` : ''}`;
+  const lpPanel = $('lobbyPlayers').parentElement;
+  let ppBox = $('piecePickerBox');
+  if (!ppBox) { ppBox = document.createElement('div'); ppBox.id = 'piecePickerBox'; lpPanel.appendChild(ppBox); }
+  ppBox.innerHTML = piecePicker;
+
   const bots = S.players.filter(p => p.isBot).length;
   const chip = (act, val, on) => `<button class="chip ${on ? 'on' : ''}" ${dis} data-lobby="${act}" data-val="${val}">${val}</button>`;
   $('settings').innerHTML = `
@@ -910,7 +962,12 @@ function boardView() {
 }
 function renderBoard() {
   const B = S.board, n = B.n, v = boardView();
-  const sig = JSON.stringify([n, B.finish, v.S, v.L, !!UI.pickCard && UI.pickCard.cardId]);
+  const mk = S.tileMarkers || { outposts: [], openFile: null, breakthrough: null };
+  const validTiles = (UI.pickCard && UI.pickCard.kind === 'board' && me())
+    ? new Set(getValidTargetsForCard(S, me(), UI.pickCard.cardId).targets)
+    : null;
+  const selTile = UI.pickCard ? UI.pickCard.selectedTile : null;
+  const sig = JSON.stringify([n, B.finish, v.S, v.L, mk, !!UI.pickCard && UI.pickCard.cardId, selTile]);
   const svg = $('board');
   if (sig !== UI.boardSig) {
     UI.boardSig = sig;
@@ -918,19 +975,37 @@ function renderBoard() {
     let o = '';
     for (let t = 1; t <= B.total; t++) {
       const { x, y, row, col } = tileXY(t, n);
-      const fill = t === B.finish ? '#ffd166' : `hsl(${(row * 29 + (col % 2) * 24 + 200) % 360} 62% ${(row + col) % 2 ? 91 : 84}%)`;
-      o += `<rect x="${x - 48}" y="${y - 48}" width="96" height="96" rx="12" fill="${fill}"/><text class="tnum" x="${x - 40}" y="${y - 28}">${t}</text>`;
+      const darkSq = (row + col) % 2 === 0;
+      const fill = t === B.finish ? '#ffd166' : `hsl(${(row * 29 + (col % 2) * 24 + 200) % 360} 58% ${darkSq ? 82 : 91}%)`;
+      const isPickMode = !!validTiles;
+      const isValid = validTiles && validTiles.has(t);
+      const cls = isPickMode ? (isValid ? (selTile === t ? 'tile-pick sel' : 'tile-pick') : 'tile-dim') : '';
+      const pickAttr = isValid ? `data-pick="${t}"` : '';
+      o += `<rect class="${cls}" ${pickAttr} x="${x - 48}" y="${y - 48}" width="96" height="96" rx="12" fill="${fill}" stroke="${darkSq ? 'rgba(34,30,77,0.14)' : 'rgba(255,255,255,0.25)'}" stroke-width="2"/><text class="tnum" x="${x - 40}" y="${y - 28}">${t}</text>`;
     }
     const fp = tileXY(B.finish, n);
     o += `<text x="${fp.x + 8}" y="${fp.y + 16}" font-size="52" text-anchor="middle">🏁</text>`;
-    const st = tileXY(0, n);
     o += `<rect x="6" y="${n * 100 + 8}" width="${n * 100 - 12}" height="68" rx="14" fill="#3a3380"/><text x="${n * 100 / 2}" y="${n * 100 + 66}" text-anchor="middle" font-size="16" fill="#a9a3d6" font-family="Fredoka,sans-serif" font-weight="600">START — everyone waits here</text>`;
     v.L.forEach(j => { o += ladderSVG(j, n); });
     v.S.forEach((j, i) => { o += snakeSVG(j, n, i); });
+    // Tile markers
+    (mk.outposts || []).forEach(op => {
+      const p = tileXY(op.tile, n), owner = pById(op.owner);
+      const col = owner ? COLORS[owner.colorIdx] : '#ffd166';
+      o += `<g class="tile-mk" pointer-events="none"><circle cx="${p.x + 26}" cy="${p.y - 26}" r="15" fill="${col}" stroke="#fff" stroke-width="2"/><text x="${p.x + 26}" y="${p.y - 21}" font-size="16" text-anchor="middle">⛺</text></g>`;
+    });
+    if (mk.openFile) {
+      const p = tileXY(mk.openFile.tile, n);
+      o += `<text class="tile-mk" x="${p.x - 24}" y="${p.y + 34}" font-size="24" text-anchor="middle" pointer-events="none">📂</text>`;
+    }
+    if (mk.breakthrough) {
+      const p = tileXY(mk.breakthrough.tile, n);
+      o += `<text class="tile-mk" x="${p.x + 24}" y="${p.y + 34}" font-size="24" text-anchor="middle" pointer-events="none">🚀</text>`;
+    }
     $('gStatic').innerHTML = o;
-    // pick halos
+    // pick halos (snake / ladder)
     let h = '';
-    if (UI.pickCard) {
+    if (UI.pickCard && UI.pickCard.kind !== 'board') {
       const list = UI.pickCard.kind === 'snake' ? v.S : v.L;
       list.forEach(j => { const p = tileXY(j.from, n); h += `<circle class="pickhalo" cx="${p.x}" cy="${p.y}" r="34" data-pick="${j.from}"/>`; });
     }
@@ -938,16 +1013,22 @@ function renderBoard() {
   }
   renderTokens();
 }
+function tokenInnerSVG(p) {
+  const pc = p.piece && PIECES[p.piece];
+  if (!pc) return `<text>${esc([...p.name][0] || '?')}</text>`;
+  const inner = pc.svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '');
+  return `<g class="tok-piece" fill="#fff" stroke="#1b1740" stroke-width="1.2" transform="translate(-11,-11) scale(0.6875)">${inner}</g>`;
+}
 function renderTokens() {
   const B = S.board, n = B.n, g = $('gTok');
-  const sig = S.players.map(p => p.id + p.colorIdx).join(',') + '|' + n;
+  const sig = S.players.map(p => p.id + ':' + p.colorIdx + ':' + (p.piece || '')).join(',') + '|' + n;
   if (sig !== UI.tokSig) {
     UI.tokSig = sig; UI.tokens = {}; UI.hopping = {}; g.innerHTML = '';
     S.players.forEach(p => {
       const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       el.setAttribute('class', 'token');
       el.style.transition = 'none';
-      el.innerHTML = `<ellipse class="shadow" cy="16" rx="13" ry="4.5" fill="#0005"/><g class="hop"><circle class="body" r="17" fill="${COLORS[p.colorIdx]}" stroke="#fff" stroke-width="3"/><text>${esc([...p.name][0] || '?')}</text></g>`;
+      el.innerHTML = `<ellipse class="shadow" cy="16" rx="13" ry="4.5" fill="#0005"/><g class="hop"><circle class="body" r="18" fill="${COLORS[p.colorIdx]}" stroke="#fff" stroke-width="3"/>${tokenInnerSVG(p)}</g>`;
       g.appendChild(el); UI.tokens[p.id] = el;
     });
     requestAnimationFrame(() => requestAnimationFrame(() => Object.values(UI.tokens).forEach(el => el.style.transition = '')));
@@ -960,9 +1041,9 @@ function renderTokens() {
     list.forEach((p, k) => {
       const ang = (Math.PI * 2 * k) / m - Math.PI / 2, r = m > 1 ? 20 : 0;
       const el = UI.tokens[p.id]; if (!el || UI.hopping[p.id]) return;   // hopping tokens are driven by hopToken()
-      el.style.transform = `translate(${c.x + Math.cos(ang) * r}px,${c.y + Math.sin(ang) * r + (+pos ? 0 : 0)}px)`;
+      el.style.transform = `translate(${c.x + Math.cos(ang) * r}px,${c.y + Math.sin(ang) * r}px)`;
       el.setAttribute('class', 'token' + (cp && cp.id === p.id ? ' cur' : ''));
-      el.querySelector('circle').setAttribute('r', m > 1 ? 13 : 17);
+      el.querySelector('.hop').setAttribute('transform', m > 1 ? 'scale(0.76)' : '');
       el.style.opacity = p.finished ? .75 : 1;
     });
   });
@@ -975,20 +1056,32 @@ function renderGame() {
 function renderPlayers() {
   const list = (S.phase === 'playing' || S.phase === 'ended') ? S.order.map(pById) : S.players;
   const curId = S.phase === 'playing' ? S.order[S.turnIdx] : null;
-  $('players').innerHTML = list.map(p => `
+  $('players').innerHTML = list.map(p => {
+    const pc = p.piece && PIECES[p.piece];
+    return `
     <div class="prow ${p.id === curId ? 'turn' : ''} ${p.finished ? 'done' : ''}">
       <span class="dot" style="background:${COLORS[p.colorIdx]}"></span>
-      <div class="pname">${esc(p.name)}${p.id === Net.myId ? ' <em class="mut">(you)</em>' : ''}${p.isBot ? ' 🤖' : ''}${p.id === S.hostId ? ' 👑' : ''}</div>
-      <div class="pmeta">${p.finished ? (p.lastPlace ? '💀 last place' : '🏁 finished #' + p.rank) : (p.pos ? 'tile ' + p.pos : 'at start') + (p.pos > S.board.finish ? ' · past the finish' : '')}${p.skip ? ' · ⏭️ skips next turn' : ''}</div>
+      <div class="pname">${pieceBadge(p.piece, 'piece-ico xs')} ${esc(p.name)}${p.id === Net.myId ? ' <em class="mut">(you)</em>' : ''}${p.isBot ? ' 🤖' : ''}${p.id === S.hostId ? ' 👑' : ''}</div>
+      <div class="pmeta">${pc ? esc(pc.name) + ' · ' : ''}${p.finished ? (p.lastPlace ? '💀 last place' : '🏁 finished #' + p.rank) : (p.pos ? 'tile ' + p.pos : 'at start') + (p.pos > S.board.finish ? ' · past the finish' : '')}${p.skip ? ' · ⏭️ skips next turn' : ''}</div>
       <div class="pcards">🃏 ${p.cards.length}</div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 function renderEffects() {
   const f = S.effects.map(e => {
-    const c = CARDS[e.type], o = pById(e.owner);
-    return `<span class="fxchip" style="border-color:${COLORS[o.colorIdx]}">${c.icon} ${c.name} · until ${esc(o.name)}'s next turn</span>`;
+    const c = CARDS[e.type], o = pById(e.owner), tgt = e.target ? pById(e.target) : null;
+    const who = tgt && tgt.id !== o.id ? ` → ${esc(tgt.name)}` : '';
+    const dur = e.duration === 'round' ? `until ${esc(o.name)}'s next turn` : (e.duration === 'untilTargetTurn' ? `until ${esc(tgt ? tgt.name : '')}'s turn ends` : 'next trigger');
+    return `<span class="fxchip" style="border-color:${COLORS[o.colorIdx]}">${c.icon} ${c.name}${who} · ${dur}</span>`;
   });
   if (S.armed) { const o = pById(S.armed); f.push(`<span class="fxchip" style="border-color:${COLORS[o.colorIdx]}">🥅 Goalposts armed (${esc(o.name)})</span>`); }
+  const mk = S.tileMarkers || {};
+  (mk.outposts || []).forEach(op => {
+    const o = pById(op.owner);
+    f.push(`<span class="fxchip" style="border-color:${o ? COLORS[o.colorIdx] : '#ffd166'}">⛺ Outpost @ ${op.tile} (${o ? esc(o.name) : ''})</span>`);
+  });
+  if (mk.openFile) f.push(`<span class="fxchip">📂 Open file @ ${mk.openFile.tile}</span>`);
+  if (mk.breakthrough) f.push(`<span class="fxchip">🚀 Breakthrough @ ${mk.breakthrough.tile}</span>`);
   $('fx').innerHTML = f.length ? f.join('') : '<span class="mut" style="font-size:13px">None</span>';
 }
 function myTurn() { const c = curPlayer(); return !!c && c.id === Net.myId; }
@@ -997,41 +1090,85 @@ function renderControls() {
   const btn = $('btnRoll');
   if (S.phase === 'rolloff') $('banner').textContent = 'Rolling for turn order…';
   else if (S.phase === 'ended') $('banner').textContent = 'Game over';
+  else if (S.reaction) $('banner').textContent = '⏳ Card resolving (Zwischenzug window)…';
   else if (c) $('banner').textContent = mine ? '👉 Your turn!' : `${c.name}'s turn${c.isBot ? ' (bot)' : ''}`;
   const finished = m && m.finished;
+  const zugBlocked = mine && !S.cardUsed && isZugzwang(S, Net.myId) && m && m.cards.some(cid => getValidTargetsForCard(S, m, cid).valid);
   btn.textContent = finished ? '⏩ End turn' : '🎲 Roll';
   btn.dataset.act = finished ? 'end' : 'roll';
-  btn.disabled = !(mine && !S.busy && S.phase === 'playing');
+  btn.disabled = !(mine && !S.busy && !S.reaction && S.phase === 'playing' && !zugBlocked);
   let hint = '';
-  if (mine && !S.busy) hint = finished ? 'You finished — you can still play a card, then end your turn.' : (S.cardUsed ? 'Card played — roll the die!' : 'Play one card (optional), then roll.');
+  if (S.reaction) hint = 'Waiting for Zwischenzug reactions…';
+  else if (mine && !S.busy) {
+    if (zugBlocked) hint = '⏳ Zugzwang active — you must play a valid card first!';
+    else hint = finished ? 'You finished — you can still play a card, then end your turn.' : (S.cardUsed ? 'Card played — roll the die!' : 'Play one card (optional), then roll.');
+  }
   $('hint').textContent = hint;
   if (!UI.rolling) $('die').textContent = S.lastRoll ? S.lastRoll.value : '🎲';
 }
 function renderHand() {
-  const m = me(), mine = myTurn(), canUse = mine && !S.busy && !S.cardUsed && S.phase === 'playing';
+  const m = me(), mine = myTurn(), canUse = mine && !S.busy && !S.cardUsed && S.phase === 'playing' && !Rules.isPinned(S, Net.myId);
   if (!canUse) { UI.target = null; if (UI.pickCard) { UI.pickCard = null; UI.boardSig = ''; renderBoard(); } }
   if (!m || !m.cards.length) { $('hand').innerHTML = '<div class="empty">No cards in hand.</div>'; return; }
   $('hand').innerHTML = m.cards.map((id, i) => {
     const c = CARDS[id];
-    return `<button class="card" data-card="$5025241039" ${canUse ? '' : 'disabled'}>
+    const check = canUse ? getValidTargetsForCard(S, m, id) : { valid: false, reason: '' };
+    const enabled = canUse && check.valid;
+    const titleAttr = !enabled && check.reason ? `title="${esc(check.reason)}"` : '';
+    return `<button class="card rarity-${c.rarity || 'classic'}" data-card="${id}" ${enabled ? '' : 'disabled'} ${titleAttr}>
       <span class="ic">${c.icon}</span><b>${esc(c.name)}</b><small>${esc(c.desc)}</small>
-      <span class="tm">${c.timing === 'before' ? 'before your move' : 'after your move'}</span></button>`;
+      <span class="tm">${c.timing === 'before' ? 'before your move' : (c.timing === 'after' ? 'after your move' : 'reaction')}</span></button>`;
   }).join('');
 }
 function renderTargetBar() {
   const bar = $('targetBar');
-  if (UI.target) {
-    const c = CARDS[UI.target.cardId];
-    const opts = S.players.filter(p => p.id !== Net.myId && !p.finished && !(UI.target.cardId === 'playLater' && p.skip));
+  if (S.reaction) {
+    const rx = S.reaction, owner = pById(rx.playerId), c = CARDS[rx.cardId], m = me();
+    const canCounter = m && m.id !== rx.playerId && m.cards.includes('zwischenzug');
     bar.classList.remove('hidden');
-    bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — choose a player:</span>` +
-      (opts.length ? opts.map(p => `<button class="btn sm" data-target="${p.id}" style="background:${COLORS[p.colorIdx]}; color:#111; box-shadow:none">${esc(p.name)} (${p.pos ? 'tile ' + p.pos : 'start'})</button>`).join('') : '<span class="mut">no valid targets</span>') +
+    bar.innerHTML = `<span>${c.icon} <b>${esc(owner ? owner.name : '')}</b> played <b>${esc(c.name)}</b> — <em>Resolving…</em></span>` +
+      (canCounter ? '<button class="btn sm" data-act="zwischenzug">✋ Counter (Zwischenzug)</button>' : '');
+    return;
+  }
+  if (UI.target) {
+    const c = CARDS[UI.target.cardId], m = me();
+    if (UI.target.mode === 'discard') {
+      const idxSelf = m ? m.cards.indexOf(UI.target.cardId) : -1;
+      const others = m ? m.cards.filter((_, i) => i !== idxSelf) : [];
+      bar.classList.remove('hidden');
+      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — choose a card to discard:</span>` +
+        others.map(cid => `<button class="btn sm" data-discard="${cid}">${CARDS[cid].icon} ${esc(CARDS[cid].name)}</button>`).join('') +
+        '<button class="btn alt sm" data-act="cancel">Cancel</button>';
+      return;
+    }
+    const check = m ? getValidTargetsForCard(S, m, UI.target.cardId) : { targets: [] };
+    const validSet = new Set(check.targets);
+    const allOthers = S.players.filter(p => p.id !== Net.myId);
+    const isTwo = UI.target.mode === 'twoPlayers';
+    const picked = UI.target.picked || [];
+    const needed = Math.min(2, validSet.size);
+    bar.classList.remove('hidden');
+    bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — ${isTwo ? `choose ${needed} player${needed > 1 ? 's' : ''} (${picked.length}/${needed})` : 'choose a player'}:</span>` +
+      allOthers.map(p => {
+        const ok = validSet.has(p.id);
+        const reason = p.finished ? 'Already finished' : (UI.target.cardId === 'playLater' && p.skip ? 'Already skipped' : (UI.target.cardId === 'skewer' && m && p.pos <= m.pos ? 'Not ahead of you' : ''));
+        const isSel = picked.includes(p.id);
+        return `<button class="btn sm ${isSel ? 'sel-tgt' : ''}" data-target="${p.id}" ${ok ? '' : `disabled title="${esc(reason)}"`} style="background:${COLORS[p.colorIdx]}; color:#111; box-shadow:none">${isSel ? '✓ ' : ''}${esc(p.name)} (${p.pos ? 'tile ' + p.pos : 'start'})</button>`;
+      }).join('') +
+      (isTwo && picked.length === needed ? '<button class="btn sm" data-act="confirmTargets">Confirm</button>' : '') +
       '<button class="btn alt sm" data-act="cancel">Cancel</button>';
   } else if (UI.pickCard) {
     const c = CARDS[UI.pickCard.cardId], k = UI.pickCard.kind;
     bar.classList.remove('hidden');
-    bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — click ${k === 'snake' ? "a snake's head" : "a ladder's foot"} on the board</span>
-      <button class="btn sm" data-act="random">🎲 Random</button><button class="btn alt sm" data-act="cancel">Cancel</button>`;
+    if (k === 'board') {
+      const sel = UI.pickCard.selectedTile;
+      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — ${sel != null ? `selected tile <b>${sel}</b>` : 'click a highlighted tile on the board'}</span>` +
+        (sel != null ? '<button class="btn sm" data-act="confirmTile">Confirm</button>' : '') +
+        '<button class="btn alt sm" data-act="cancel">Cancel</button>';
+    } else {
+      bar.innerHTML = `<span>${c.icon} <b>${esc(c.name)}</b> — click ${k === 'snake' ? "a snake's head" : "a ladder's foot"} on the board</span>
+        <button class="btn sm" data-act="random">🎲 Random</button><button class="btn alt sm" data-act="cancel">Cancel</button>`;
+    }
   } else bar.classList.add('hidden');
 }
 function useCardNow(extra) {
@@ -1043,9 +1180,11 @@ function useCardNow(extra) {
 function onCardClick(cardId) {
   const def = CARDS[cardId];
   UI.target = null; UI.pickCard = null; UI.boardSig = '';
-  if (def.target === 'none') sendIntent({ t: 'USE_CARD', cardId });
-  else if (def.target === 'player') UI.target = { cardId };
-  else UI.pickCard = { cardId, kind: def.target };
+  if (def.needsDiscard) UI.target = { cardId, mode: 'discard' };
+  else if (def.target === 'none') sendIntent({ t: 'USE_CARD', cardId });
+  else if (def.target === 'player') UI.target = { cardId, mode: 'player' };
+  else if (def.target === 'twoPlayers') UI.target = { cardId, mode: 'twoPlayers', picked: [] };
+  else if (def.target === 'tile') UI.pickCard = { cardId, kind: def.tileKind || 'snake', selectedTile: null };
   renderBoard(); renderTargetBar();
 }
 
@@ -1115,15 +1254,39 @@ setInterval(() => {
 document.addEventListener('click', e => {
   const t = e.target;
   const lob = t.closest('[data-lobby]'); if (lob && !lob.disabled) return lobbyAction(lob.dataset.lobby, lob.dataset.val);
+  const pc = t.closest('[data-piece]'); if (pc && !pc.disabled) return sendIntent({ t: 'PICK_PIECE', piece: pc.dataset.piece });
   if (t.closest('[data-leave]')) return backToMenu();
   const card = t.closest('[data-card]'); if (card && !card.disabled) return onCardClick(card.dataset.card);
-  const tg = t.closest('[data-target]'); if (tg && UI.target) return useCardNow({ target: tg.dataset.target });
-  const pk = t.closest('[data-pick]'); if (pk && UI.pickCard) return useCardNow({ tile: +pk.dataset.pick });
+  const disc = t.closest('[data-discard]'); if (disc && UI.target && UI.target.mode === 'discard') return useCardNow({ discardCard: disc.dataset.discard });
+  const tg = t.closest('[data-target]');
+  if (tg && !tg.disabled && UI.target) {
+    if (UI.target.mode === 'twoPlayers') {
+      const tid = tg.dataset.target, picked = UI.target.picked;
+      const idx = picked.indexOf(tid);
+      if (idx >= 0) picked.splice(idx, 1);
+      else if (picked.length < 2) picked.push(tid);
+      renderTargetBar();
+      return;
+    }
+    return useCardNow({ target: tg.dataset.target });
+  }
+  const pk = t.closest('[data-pick]');
+  if (pk && UI.pickCard) {
+    if (UI.pickCard.kind === 'board') {
+      UI.pickCard.selectedTile = +pk.dataset.pick;
+      renderBoard(); renderTargetBar();
+      return;
+    }
+    return useCardNow({ tile: +pk.dataset.pick });
+  }
   const act = t.closest('[data-act]');
   if (act) {
     switch (act.dataset.act) {
       case 'roll': return sendIntent({ t: 'ROLL' });
       case 'end': return sendIntent({ t: 'END_CARD_PHASE' });
+      case 'zwischenzug': return sendIntent({ t: 'ZWISCHENZUG' });
+      case 'confirmTargets': if (UI.target && UI.target.mode === 'twoPlayers') useCardNow({ targets: [...UI.target.picked] }); return;
+      case 'confirmTile': if (UI.pickCard && UI.pickCard.selectedTile != null) useCardNow({ tile: UI.pickCard.selectedTile }); return;
       case 'cancel': UI.target = null; UI.pickCard = null; UI.boardSig = ''; if (S) { renderBoard(); renderTargetBar(); } return;
       case 'random': if (UI.pickCard) useCardNow({}); return;
       case 'again': if (Net.isHost && game) game.toLobby(); return;
@@ -1149,36 +1312,107 @@ function getName() {
   return v;
 }
 try { $('name').value = localStorage.getItem('snm-name') || ''; } catch (e) {}
-/* ---------- card gallery ---------- */
-const TARGET_LABEL = { none: 'No target', player: 'Pick a player', snake: 'Pick a snake', ladder: 'Pick a ladder' };
+/* ---------- floating hero silhouettes (home background) ---------- */
+(function initFloatHeroes() {
+  const box = $('floatHeroes');
+  if (!box) return;
+  const spots = [
+    { left: '6%', top: '12%', dur: '11s', dy: '-22px', r0: '-10deg', r1: '6deg' },
+    { left: '84%', top: '14%', dur: '13s', dy: '-28px', r0: '8deg', r1: '-8deg' },
+    { left: '11%', top: '68%', dur: '14s', dy: '-18px', r0: '-6deg', r1: '10deg' },
+    { left: '86%', top: '64%', dur: '12s', dy: '-26px', r0: '6deg', r1: '-10deg' },
+    { left: '24%', top: '38%', dur: '15s', dy: '-20px', r0: '-12deg', r1: '4deg' },
+    { left: '72%', top: '42%', dur: '10s', dy: '-24px', r0: '10deg', r1: '-6deg' }
+  ];
+  box.innerHTML = PIECE_IDS.map((id, i) => {
+    const sp = spots[i % spots.length];
+    return `<div class="fhero" style="left:${sp.left};top:${sp.top};--dur:${sp.dur};--dy:${sp.dy};--r0:${sp.r0};--r1:${sp.r1}">${PIECES[id].svg}</div>`;
+  }).join('');
+})();
+
+/* ---------- card gallery (categorized tabs) ---------- */
+const TARGET_LABEL = { none: 'No target', player: 'Pick a player', twoPlayers: 'Pick 2 players', tile: 'Pick a tile', reaction: 'Reaction' };
+let galTab = 'all';
 function buildGallery() {
-  $('galTrack').innerHTML = CARD_IDS.map(id => {
+  const tabs = [
+    { id: 'all', label: 'All', count: CARD_IDS.length },
+    { id: 'classic', label: 'Classic', count: CARDS_BY_RARITY.classic.length },
+    { id: 'common', label: 'Common', count: CARDS_BY_RARITY.common.length },
+    { id: 'rare', label: 'Rare', count: CARDS_BY_RARITY.rare.length },
+    { id: 'legendary', label: 'Legendary', count: CARDS_BY_RARITY.legendary.length }
+  ];
+  $('galTabs').innerHTML = tabs.map(t =>
+    `<button class="gal-tab ${galTab === t.id ? 'on' : ''}" data-galtab="${t.id}">${t.label} (${t.count})</button>`
+  ).join('');
+
+  const list = galTab === 'all' ? CARD_IDS : (CARDS_BY_RARITY[galTab] || CARD_IDS);
+  $('galTrack').innerHTML = list.map(id => {
     const c = CARDS[id];
-    const kind = ['hercules', 'hydras', 'seeYouLadder', 'jacob'].includes(id) ? ['perm', 'Permanent board change']
-      : ['swap', 'playLater', 'goalposts'].includes(id) ? ['perm', 'Instant']
+    const kind = c.duration === 'persistent' ? ['perm', 'Persistent']
+      : c.duration === 'instant' ? ['perm', 'Instant']
       : ['temp', 'One round'];
-    return `<div class="gal-card">
+    const targetLabel = c.target === 'tile' && c.tileKind
+      ? (c.tileKind === 'snake' ? 'Pick a snake' : (c.tileKind === 'ladder' ? 'Pick a ladder' : 'Pick a tile'))
+      : (TARGET_LABEL[c.target] || c.target);
+    return `<div class="gal-card rarity-${c.rarity || 'classic'}">
       <div class="ic">${c.icon}</div>
       <h3>${esc(c.name)}</h3>
       <p>${esc(c.desc)}</p>
       <div class="gal-tags">
-        <span>${c.timing === 'before' ? 'Before your move' : 'After your move'}</span>
+        <span>${c.timing === 'before' ? 'Before' : (c.timing === 'after' ? 'After' : 'Reaction')}</span>
         <span class="${kind[0]}">${kind[1]}</span>
-        <span>${TARGET_LABEL[c.target]}</span>
+        <span>${targetLabel}</span>
       </div>
     </div>`;
   }).join('');
-  $('galCount').textContent = CARD_IDS.length + ' cards';
+  $('galCount').textContent = `${list.length} of ${CARD_IDS.length} cards`;
 }
 function openGallery() { buildGallery(); $('galOverlay').classList.remove('hidden'); $('galTrack').scrollTop = 0; $('galTrack').focus(); }
 function closeGallery() { $('galOverlay').classList.add('hidden'); }
+
+/* ---------- Heroes modal ---------- */
+const HERO_GUIDE = {
+  pawn:   { bestFor: 'Comeback pressure when falling behind early.', weakness: 'Passive does nothing if you are not in last place.' },
+  knight: { bestFor: 'Risky snake-heavy paths while trailing the pack.', weakness: 'No protection once you leave last place.' },
+  bishop: { bestFor: 'Climbing big ladders to rocket up the board.', weakness: 'Snakes punish you 1 extra tile deeper.' },
+  rook:   { bestFor: 'Leading from the front with clear space ahead.', weakness: 'Crowded boards slow your forward rolls.' },
+  queen:  { bestFor: 'Explosive sprints whenever you roll a 6.', weakness: 'Inconsistent; Fibonacci disables 6s.' },
+  king:   { bestFor: 'Resisting heavy opponent card pushbacks.', weakness: 'Still vulnerable to snakes and Rook penalties.' }
+};
+function buildHeroes() {
+  $('heroTrack').innerHTML = PIECE_IDS.map(id => {
+    const pc = PIECES[id], g = HERO_GUIDE[id] || { bestFor: '-', weakness: '-' };
+    return `<div class="hero-card">
+      <div class="hero-head">
+        <div class="hero-ico">${pc.svg}</div>
+        <div><h3>${esc(pc.name)}</h3><div class="hero-sub">${esc(pc.passiveName)}</div></div>
+      </div>
+      <p class="hero-passive">${esc(pc.desc)}</p>
+      <div class="hero-meta">
+        <div><b>Best for:</b> ${esc(g.bestFor)}</div>
+        <div><b>Weakness:</b> ${esc(g.weakness)}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+function openHeroes() { buildHeroes(); $('heroOverlay').classList.remove('hidden'); $('heroTrack').scrollTop = 0; $('heroTrack').focus(); }
+function closeHeroes() { $('heroOverlay').classList.add('hidden'); }
+
 document.addEventListener('click', e => {
+  const tab = e.target.closest('[data-galtab]');
+  if (tab) { galTab = tab.dataset.galtab; buildGallery(); $('galTrack').scrollTop = 0; return; }
   if (e.target.closest('[data-gallery]')) openGallery();
   else if (e.target === $('galOverlay')) closeGallery();
+  if (e.target.closest('[data-heroes]')) openHeroes();
+  else if (e.target === $('heroOverlay')) closeHeroes();
 });
 $('galClose').onclick = closeGallery;
+$('heroClose').onclick = closeHeroes;
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !$('galOverlay').classList.contains('hidden')) closeGallery();
+  if (e.key === 'Escape') {
+    if (!$('galOverlay').classList.contains('hidden')) closeGallery();
+    if (!$('heroOverlay').classList.contains('hidden')) closeHeroes();
+  }
 });
 
 /* ---------- popup when another player uses a card ---------- */

@@ -36,10 +36,58 @@ h1,h2,h3{margin:0}
 
 /* screens */
 .screen{padding:18px}
-#screen-menu{max-width:520px; margin:0 auto; padding-top:7vh; text-align:center}
-.logo{font-size:clamp(34px,8vw,56px); font-weight:700; line-height:1.02; letter-spacing:-1px}
+#screen-menu{position:relative; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px 14px; text-align:center}
+.menu-decor{
+  position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:min(100vw,880px); height:min(100vh,660px);
+  pointer-events:none; z-index:0;
+}
+.orn{
+  position:absolute; opacity:0; transform:scale(.6);
+  animation:ornPop .55s cubic-bezier(.22,1.2,.36,1) var(--del,.1s) forwards,
+            ornFloat var(--dur,7s) ease-in-out calc(var(--del,.1s) + .55s) infinite alternate;
+}
+@keyframes ornPop{from{opacity:0; transform:scale(.6) rotate(var(--rot,0deg))}to{opacity:var(--op,.75); transform:scale(1) rotate(var(--rot,0deg))}}
+@keyframes ornFloat{from{transform:translateY(0) rotate(var(--rot,0deg))}to{transform:translateY(-6px) rotate(var(--rot,0deg))}}
+.orn-board{left:6%; top:14%; width:84px; height:84px; --rot:-10deg; --op:.72; --del:.1s; --dur:7.5s}
+.orn-knight{left:11%; top:46%; width:72px; height:72px; --rot:-6deg; --op:.78; --del:.25s; --dur:6.2s}
+.orn-snake{left:5%; bottom:14%; width:86px; height:86px; --rot:5deg; --op:.75; --del:.4s; --dur:8.4s}
+.orn-queen{right:10%; top:13%; width:76px; height:76px; --rot:7deg; --op:.78; --del:.2s; --dur:6.8s}
+.orn-ladder{right:5%; top:42%; width:64px; height:64px; --rot:12deg; --op:.68; --del:.35s; --dur:8.8s}
+.orn-die{right:12%; bottom:26%; width:60px; height:60px; --rot:-12deg; --op:.82; --del:.5s; --dur:6.5s}
+.orn-flag{right:6%; bottom:10%; width:68px; height:68px; --rot:8deg; --op:.76; --del:.65s; --dur:7.9s}
+/* Layar sedang (termasuk 800x600): ornamen lebih kecil, tetap 7 buah, di sisi kartu */
+@media(max-width:900px){
+  .orn-board{left:3%; top:12%; width:60px; height:60px}
+  .orn-knight{left:4%; top:44%; width:54px; height:54px}
+  .orn-snake{left:3%; bottom:12%; width:62px; height:62px}
+  .orn-queen{right:4%; top:12%; width:56px; height:56px}
+  .orn-ladder{right:3%; top:42%; width:46px; height:46px}
+  .orn-die{right:4%; bottom:24%; width:46px; height:46px}
+  .orn-flag{right:3%; bottom:10%; width:50px; height:50px}
+}
+/* Layar sempit (HP): hanya 3 ornamen di pojok */
+@media(max-width:720px){
+  .orn-knight, .orn-snake, .orn-queen, .orn-ladder{display:none}
+  .orn-board{left:12px; top:12px; bottom:auto; width:50px; height:50px}
+  .orn-die{right:12px; top:14px; bottom:auto; width:46px; height:46px}
+  .orn-flag{right:12px; bottom:12px; left:auto; top:auto; width:48px; height:48px}
+}
+@media(max-width:480px){
+  .orn-board{left:10px; top:10px; width:42px; height:42px}
+  .orn-die{right:10px; top:12px; width:40px; height:40px}
+  .orn-flag{right:10px; bottom:10px; width:42px; height:42px}
+}
+.menu-wrap{position:relative; z-index:1; max-width:500px; width:100%; margin:0 auto}
+.logo{font-size:clamp(30px,8vw,54px); font-weight:700; line-height:1.04; letter-spacing:-1px; text-shadow:0 6px 24px #0008}
 .logo span{color:var(--acc)} .logo i{font-style:normal; color:var(--bad)}
-.tag{margin:10px 0 26px; color:var(--mut)}
+.logo-em{font-size:.65em; vertical-align:middle}
+.tag{margin:10px auto 14px; color:var(--mut); max-width:440px; font-size:15px}
+.feat-chips{display:flex; justify-content:center; flex-wrap:wrap; gap:8px; margin-bottom:18px}
+.fchip{
+  font-size:12px; font-weight:600; letter-spacing:.5px; padding:5px 12px; border-radius:999px;
+  background:#221e4dcc; border:1px solid #4a43a5; color:var(--acc);
+}
 .menu-card{display:grid; gap:12px; text-align:left}
 .row{display:flex; gap:10px}
 .row>*{flex:1}
@@ -184,3 +232,106 @@ h1,h2,h3{margin:0}
 }
 
 .token .shadow{transform-box:fill-box; transform-origin:center; pointer-events:none}
+
+/* chess pieces (Stage 1) */
+.piece-ico{display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; flex:none; color:var(--ink)}
+.piece-ico svg{width:100%; height:100%; fill:currentColor}
+.piece-ico.sm{width:20px; height:20px}
+.piece-ico.xs{width:16px; height:16px; vertical-align:-3px}
+.piece-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:8px}
+@media(max-width:520px){.piece-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.piece-btn{
+  border:2px solid #3d378a; background:#17143a; color:var(--ink); border-radius:12px;
+  padding:8px 6px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:3px;
+  text-align:center; transition:transform .08s, border-color .15s, background .15s;
+}
+.piece-btn:hover:not(:disabled){transform:translateY(-1px); border-color:var(--acc)}
+.piece-btn.on{background:var(--acc); color:#2b1d00; border-color:var(--acc)}
+.piece-btn.on .piece-ico{color:#2b1d00}
+.piece-btn:disabled{opacity:.35; cursor:not-allowed}
+.piece-btn b{font-size:13px; line-height:1.1}
+.piece-btn small{font-size:11px; opacity:.8; line-height:1.1}
+
+/* tile picker & target selection (Stage 2) */
+.tile-dim{opacity:.28; pointer-events:none}
+.tile-pick{cursor:pointer; stroke:#ffd166; stroke-width:3; stroke-dasharray:8 4}
+.tile-pick:hover{stroke-width:5}
+.tile-pick.sel{stroke:#06d6a0; stroke-width:6; stroke-dasharray:none}
+.sel-tgt{outline:3px solid #fff; outline-offset:1px}
+
+/* Stage 3: rarity frames (hand + gallery), card tabs, Heroes modal, passive anim */
+.card, .gal-card{border:2px solid #594fd1; position:relative; overflow:hidden}
+.rarity-classic{
+  border-color:#594fd1;
+  background:linear-gradient(160deg,#4a3fb5,#2e2970);
+}
+.rarity-common{
+  border-color:#8ecae6;
+  background:linear-gradient(160deg,#2c497f,#1e2f56);
+}
+.rarity-rare{
+  border-color:#c77dff;
+  background:linear-gradient(160deg,#6237a0,#361c63);
+  box-shadow:0 5px 0 #17134a, 0 0 18px #c77dff55;
+}
+.rarity-legendary{
+  border-color:#ffd166;
+  background:linear-gradient(160deg,#6e4e18,#3a260a);
+  box-shadow:0 5px 0 #2b1d00, 0 0 20px #ffd16655;
+}
+.rarity-legendary::after{
+  content:""; position:absolute; inset:-40% -80%; pointer-events:none;
+  background:linear-gradient(115deg, transparent 42%, #ffd16638 50%, transparent 58%);
+  animation:legendShimmer 4.5s ease-in-out infinite;
+}
+@keyframes legendShimmer{0%{transform:translateX(-45%)}60%,100%{transform:translateX(45%)}}
+
+.gal-tabs{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px}
+.gal-tab{
+  border:2px solid #3d378a; background:#17143a; color:var(--ink); padding:6px 12px;
+  border-radius:999px; font-weight:600; font-size:13px; cursor:pointer;
+}
+.gal-tab.on{background:var(--acc); color:#2b1d00; border-color:var(--acc)}
+
+.hero-gal{max-width:960px}
+.hero-track{
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:14px;
+  max-height:66vh; overflow-y:auto; padding:6px 4px 14px; scrollbar-color:#4a43a5 transparent;
+}
+.hero-card{
+  border-radius:16px; padding:16px; border:2px solid #4a43a5;
+  background:linear-gradient(160deg,#39308d,#221d58); box-shadow:0 5px 0 #17134a, 0 8px 18px #0005;
+  display:flex; flex-direction:column; gap:8px;
+}
+.hero-head{display:flex; align-items:center; gap:12px}
+.hero-ico{
+  width:52px; height:52px; border-radius:14px; background:#17143a; border:2px solid var(--acc);
+  display:grid; place-items:center; color:var(--acc); padding:8px; flex:none;
+}
+.hero-ico svg{width:100%; height:100%; fill:currentColor}
+.hero-head h3{font-size:20px; line-height:1.1}
+.hero-sub{font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--acc)}
+.hero-passive{margin:0; font-size:14px; color:#e6e2ff; line-height:1.35}
+.hero-meta{margin-top:auto; font-size:12px; color:var(--mut); background:#17143a; padding:8px 10px; border-radius:10px; line-height:1.4}
+.hero-meta b{color:var(--ink)}
+
+.token.passive-hit .hop{animation:passiveBounce .65s ease-out}
+@keyframes passiveBounce{0%{transform:scale(1)}35%{transform:scale(1.32) translateY(-8px)}100%{transform:scale(1)}}
+
+@media(max-width:480px){
+  .screen{padding:12px}
+  .panel{padding:12px}
+  .btn.big{font-size:18px; padding:12px 18px}
+  .code b{font-size:26px; letter-spacing:4px}
+  .game{padding:8px; gap:10px}
+  .controls{gap:10px}
+  #die{width:54px; height:54px; font-size:28px}
+  .card{width:132px; min-height:140px}
+}
+@media(prefers-reduced-motion:reduce){
+  .orn{animation:none !important; opacity:var(--op,.75) !important; transform:scale(1) rotate(var(--rot,0deg)) !important}
+  .rarity-legendary::after, .token.cur circle.body, .pickhalo, #die.rolling, .cardpop.show, .token.passive-hit .hop{
+    animation:none !important;
+  }
+  .token{transition:none !important}
+}
