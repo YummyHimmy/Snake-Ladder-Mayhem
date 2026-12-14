@@ -335,3 +335,29 @@ h1,h2,h3{margin:0}
   }
   .token{transition:none !important}
 }
+
+    /* dock di sidebar */
+    .side{min-width:0}
+    .side .dock{margin-top:0; min-width:0}
+    .side .controls{gap:10px}
+    .side #die{width:54px; height:54px; font-size:28px}
+    .side .btn.big{font-size:17px; padding:11px 16px}
+    .side .timer{flex:1 1 100%; min-width:0}
+
+    .side .hand{
+      display:flex; gap:10px;
+      overflow-x:auto; overflow-y:hidden;
+      max-width:100%; padding:10px 4px 14px;
+      scroll-snap-type:x proximity;
+    }
+    .side .card{width:132px; min-height:140px; flex:none}
+    .side #log{height:170px}
+
+    /* papan lebih kecil & tidak memenuhi layar */
+  .game{grid-template-columns:minmax(0,1fr) 380px; max-width:1200px}
+  @media(max-width:940px){.game{grid-template-columns:1fr}}
+  .boardbox{
+    width:100%;
+    max-width:min(100%, 700px, calc((100vh - 40px) * 1.15));
+    margin:0 auto;
+  }

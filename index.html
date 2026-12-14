@@ -80,6 +80,12 @@
   <div class="game">
     <div>
       <div class="boardbox"><svg id="board" xmlns="http://www.w3.org/2000/svg"><g id="gStatic"></g><g id="gPick"></g><g id="gTok"></g></svg></div>
+    </div>
+    <div class="side">
+      <div class="panel"><div class="lbl" style="margin-top:0">Players</div><div id="players" style="margin-top:8px"></div></div>
+      <div class="panel"><div class="lbl" style="margin-top:0">Active effects</div><div class="fx" id="fx" style="margin-top:8px"></div></div>
+
+      <!-- DIPINDAH: dock (dadu, giliran, timer, target, kartu) -->
       <div class="dock panel">
         <div class="controls">
           <div id="die">🎲</div>
@@ -98,10 +104,7 @@
           <div class="hand" id="hand"></div>
         </div>
       </div>
-    </div>
-    <div class="side">
-      <div class="panel"><div class="lbl" style="margin-top:0">Players</div><div id="players" style="margin-top:8px"></div></div>
-      <div class="panel"><div class="lbl" style="margin-top:0">Active effects</div><div class="fx" id="fx" style="margin-top:8px"></div></div>
+
       <div class="panel"><div class="lbl" style="margin-top:0">Log</div><div id="log" style="margin-top:8px"></div></div>
       <div class="row">
         <button class="btn alt sm" data-heroes>♟️ Heroes</button>
