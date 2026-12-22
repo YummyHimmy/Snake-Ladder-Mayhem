@@ -791,6 +791,7 @@ function curPlayer() { return S && S.phase === 'playing' ? pById(S.order[S.turnI
 function onEvent(evt) {
   S = evt.state;
   const t = evt.type, pl = evt.payload || {};
+  Sound.onEvent(t, pl);
   if (pl.msg) addLog(pl.msg, t);
   if (['LOBBY', 'ORDER', 'TURN', 'GAME_OVER'].includes(t)) {
     S.players.forEach(p => { if (!UI.hopping[p.id]) UI.dispPos[p.id] = p.pos; });
@@ -1231,6 +1232,7 @@ async function hopToken(pl) {
     el.style.transform = `translate(${c.x}px,${c.y}px)`;
     hop.animate([{ transform: 'translateY(0)', easing: 'ease-out' }, { transform: 'translateY(-26px)', easing: 'ease-in' }, { transform: 'translateY(0)' }], { duration: ms });
     shadow.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.55)', opacity: .45 }, { transform: 'scale(1)', opacity: 1 }], { duration: ms });
+    Sound.play('hop', 0.4);
     await sleepMs(ms);
   }
   if (UI.tokens[id] !== el) return;
