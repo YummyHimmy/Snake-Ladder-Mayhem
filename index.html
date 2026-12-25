@@ -7,7 +7,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="peerjs.min.js"></script>
 <script src="pieces.js" defer></script>
 <script src="cards.js" defer></script>
 <script src="rules.js" defer></script>
@@ -39,6 +38,11 @@
       <span class="fchip">37 Kartu</span>
       <span class="fchip">Hingga 5 Pemain</span>
     </div>
+    <div class="menu-tools">
+      <button class="btn alt sm" data-mute>🔊 Suara</button>
+      <button class="btn alt sm" data-howto>📘 Cara Bermain</button>
+      <button class="btn alt sm" data-credits>🏆 Kredit</button>
+    </div>
     <div class="panel menu-card">
       <label class="lbl" for="name">Username kamu</label>
       <input id="name" type="text" maxlength="16" placeholder="Player" autocomplete="off">
@@ -56,6 +60,105 @@
     </div>
   </div>
 </section>
+<!-- ===== HOW TO PLAY ===== -->
+<section id="screen-howto" class="screen hidden">
+  <div class="credits-wrap">
+    <div class="credits-top">
+      <h2>Cara Bermain</h2>
+      <button class="btn alt sm" data-howto-back>← Kembali</button>
+    </div>
+    <div class="howto-list">
+
+      <div class="panel howto-card">
+        <h3>🏁 Tujuan</h3>
+        <p>Jadilah yang pertama sampai di petak <b>finish</b>.</p>
+        <ul>
+          <li>Angkamu harus <b>pas</b>. Kalau kelebihan, bidakmu mundur sebanyak kelebihannya.</li>
+          <li>Contoh: kurang 2 petak, dadu keluar 5. Kamu sampai finish, lalu mundur 3.</li>
+          <li>Permainan selesai kalau tinggal 1 pemain yang belum finish.</li>
+        </ul>
+      </div>
+
+      <div class="panel howto-card">
+        <h3>🚪 Mulai Main</h3>
+        <ol>
+          <li>Tulis username.</li>
+          <li>Klik <b>Buat room</b>, lalu bagikan kodenya. Atau masukkan kode teman dan klik <b>Join</b>.</li>
+          <li>Setiap pemain memilih 1 Hero. Hero tidak boleh sama.</li>
+          <li>Host memilih mode, lalu memulai permainan (2–5 pemain, bisa ditambah bot).</li>
+        </ol>
+      </div>
+
+      <div class="panel howto-card">
+        <h3>🎲 Saat Giliranmu</h3>
+        <ol>
+          <li><b>Mau pakai kartu?</b> Boleh 1 kartu, sebelum lempar dadu. Boleh juga tidak.</li>
+          <li><b>Lempar dadu.</b> Bidakmu maju sesuai angkanya.</li>
+          <li><b>Selesai.</b> Giliran pindah ke pemain berikutnya.</li>
+        </ol>
+        <p>Waktumu <b>25 detik</b>. Urutan pemain ditentukan dengan adu dadu di awal.</p>
+      </div>
+
+      <div class="panel howto-card">
+        <h3>🐍 Ular &amp; Tangga</h3>
+        <ul>
+          <li>Berhenti di <b>bawah tangga</b>: kamu naik.</li>
+          <li>Berhenti di <b>kepala ular</b>: kamu turun ke ekornya.</li>
+          <li>Hanya berlaku kalau kamu sampai di sana karena <b>lemparan dadu</b>, bukan karena kartu atau kemampuan Hero.</li>
+        </ul>
+      </div>
+
+      <div class="panel howto-card">
+        <h3>🃏 Kapan Dapat Kartu?</h3>
+        <ul>
+          <li><b>Quick</b> (papan 6×6, awal 2 kartu): dapat 1 kartu setiap selesai giliran.</li>
+          <li><b>Classic</b> (papan 10×10, awal 3 kartu): dapat 1 kartu kalau dadu keluar <b>2, 3, atau 5</b>.</li>
+          <li><b>Custom</b>: host mengatur papan, kartu awal, dan angka dadu yang memberi kartu.</li>
+        </ul>
+        <p>Maksimal pegang <b>7 kartu</b>. Kalau sudah penuh, kartu baru hangus.</p>
+      </div>
+
+      <div class="panel howto-card">
+        <h3>✨ Kartu &amp; Hero</h3>
+        <p><b>Kartu</b> bisa membantumu atau mengganggu lawan. <b>Hero</b> punya kemampuan yang aktif sendiri.</p>
+        <p>Ada kartu reaksi, <b>Zwischenzug</b>, untuk membatalkan kartu lawan. Kamu punya 5 detik untuk memakainya.</p>
+        <div class="howto-actions">
+          <button class="btn alt sm" data-gallery>📖 Kumpulan kartu</button>
+          <button class="btn alt sm" data-heroes>♟️ Heroes</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ===== CREDITS ===== -->
+<section id="screen-credits" class="screen hidden">
+  <div class="credits-wrap">
+    <div class="credits-top">
+      <h2>Kredit</h2>
+      <button class="btn alt sm" data-credits-back>← Kembali</button>
+    </div>
+    <div class="panel credits-info">
+      <p class="credits-course">Kuliah Teknik Pengembangan Game<br>Departemen Teknik Informatika ITS</p>
+      <p class="credits-lect">Dosen: <b>Imam Kuswardayan, S.Kom, M.T</b></p>
+    </div>
+    <div class="credits-grid">
+      <div class="panel credit-card">
+        <div class="credit-photo">
+          <img src="credits/Yasmina.jpeg" alt="Yasmina Fitri Azizah">
+        </div>
+        <div class="credit-name">Yasmina Fitri Azizah (5025241039)</div>
+      </div>
+      <div class="panel credit-card">
+        <div class="credit-photo">
+          <img src="credits/Salwa.jpeg" alt="Salwa Nadia Maharani">
+        </div>
+        <div class="credit-name">Salwa Nadia Maharani (5025241041)</div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <!-- ===== LOBBY ===== -->
 <section id="screen-lobby" class="screen hidden">
@@ -64,6 +167,7 @@
     <div class="row" style="flex:0 0 auto">
       <button class="btn alt sm" data-heroes>♟️ Heroes</button>
       <button class="btn alt sm" data-gallery>📖 All cards</button>
+      <button class="btn alt sm" data-mute>🔊 Suara</button>
       <button class="btn alt sm" data-leave>Leave</button>
     </div>
   </div>
@@ -110,7 +214,7 @@
       <div class="row">
         <button class="btn alt sm" data-heroes>♟️ Heroes</button>
         <button class="btn alt sm" data-gallery>📖 All cards</button>
-        <button class="btn alt sm" id="btnMute">🔊 Suara</button>
+        <button class="btn alt sm" id="btnMute" data-mute>🔊 Suara</button>
         <button class="btn alt sm" data-leave>Leave game</button>
       </div>
     </div>

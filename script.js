@@ -769,7 +769,7 @@ function sendIntent(msg) {
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let S = null;                                    // latest state snapshot (my view)
-const UI = { deadline: 0, rolling: false, target: null, pickCard: null, boardSig: '', tokSig: '', tokens: {}, hopping: {}, dispPos: {}, onEvent };
+const UI = { deadline: 0, rolling: false, target: null, pickCard: null, boardSig: '', tokSig: '', tokens: {}, hopping: {}, hopPromises: {}, dispPos: {}, onEvent };
 
 function toast(msg) {
   const d = document.createElement('div'); d.textContent = msg; $('toast').appendChild(d);
@@ -777,7 +777,7 @@ function toast(msg) {
 }
 function menuError(t) { $('menuErr').textContent = t; }
 function show(name) {
-  ['menu', 'lobby', 'game'].forEach(n => $('screen-' + n).classList.toggle('hidden', n !== name));
+  ['menu', 'lobby', 'game', 'credits', 'howto'].forEach(n => $('screen-' + n).classList.toggle('hidden', n !== name));
 }
 function backToMenu() {
   destroyNet(); S = null; UI.boardSig = ''; UI.tokSig = '';
@@ -791,12 +791,22 @@ function curPlayer() { return S && S.phase === 'playing' ? pById(S.order[S.turnI
 function onEvent(evt) {
   S = evt.state;
   const t = evt.type, pl = evt.payload || {};
-  Sound.onEvent(t, pl);
+  if (t === 'JUMP') {
+    const applyJump = () => {
+      Sound.onEvent('JUMP', pl);
+      UI.dispPos[pl.playerId] = pl.to;   // ular/tangga: geser lewat transisi CSS
+      if (S && S.board) renderTokens();
+    };
+    const pendingHop = UI.hopPromises[pl.playerId];
+    if (pendingHop) pendingHop.then(applyJump);
+    else applyJump();
+  } else {
+    Sound.onEvent(t, pl);
+  }
   if (pl.msg) addLog(pl.msg, t);
   if (['LOBBY', 'ORDER', 'TURN', 'GAME_OVER'].includes(t)) {
     S.players.forEach(p => { if (!UI.hopping[p.id]) UI.dispPos[p.id] = p.pos; });
   }
-  if (t === 'JUMP') UI.dispPos[pl.playerId] = pl.to;   // ular/tangga: geser lewat transisi CSS
   if (t === 'PASSIVE' && pl.to != null) UI.dispPos[pl.playerId] = pl.to;
   UI.deadline = S.timerLeft > 0 ? performance.now() + S.timerLeft : 0;
 
@@ -809,7 +819,7 @@ function onEvent(evt) {
   if (t === 'ORDER') { $('log').innerHTML = ''; addLog(pl.msg, 'TURN'); UI.target = null; UI.pickCard = null; showOrder(pl); }
   if (t === 'TURN') $('overlay').classList.add('hidden');
   if (t === 'ROLL') rollDie(pl.value);
-  if (t === 'MOVE') hopToken(pl);
+  if (t === 'MOVE') UI.hopPromises[pl.playerId] = hopToken(pl);
   if (t === 'PASSIVE') { if (pl.msg) toast(pl.msg); pulsePassiveToken(pl.playerId); }
   if (t === 'CARD' && pl.playerId !== Net.myId) showCardPop(pl);
   if (t === 'GAME_OVER') showResults();
@@ -1223,23 +1233,27 @@ async function hopToken(pl) {
   else walk(pl.from, pl.to);                                                          // forward, or backward under "turn back time"
   if (!path.length) return;
   UI.hopping[id] = true;
-  const ms = Math.max(70, Math.min(130, 700 / path.length));
-  const hop = el.querySelector('.hop'), shadow = el.querySelector('.shadow');
-  for (const t of path) {
-    if (UI.tokens[id] !== el) return;                       // board was rebuilt (new game / left room)
-    const c = tileXY(t, n);
-    el.style.transition = `transform ${ms}ms linear`;
-    el.style.transform = `translate(${c.x}px,${c.y}px)`;
-    hop.animate([{ transform: 'translateY(0)', easing: 'ease-out' }, { transform: 'translateY(-26px)', easing: 'ease-in' }, { transform: 'translateY(0)' }], { duration: ms });
-    shadow.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.55)', opacity: .45 }, { transform: 'scale(1)', opacity: 1 }], { duration: ms });
-    Sound.play('hop', 0.4);
-    await sleepMs(ms);
+  try {
+    const ms = Math.max(70, Math.min(130, 700 / path.length));
+    const hop = el.querySelector('.hop'), shadow = el.querySelector('.shadow');
+    for (const t of path) {
+      if (UI.tokens[id] !== el) return;                       // board was rebuilt (new game / left room)
+      const c = tileXY(t, n);
+      el.style.transition = `transform ${ms}ms linear`;
+      el.style.transform = `translate(${c.x}px,${c.y}px)`;
+      hop.animate([{ transform: 'translateY(0)', easing: 'ease-out' }, { transform: 'translateY(-26px)', easing: 'ease-in' }, { transform: 'translateY(0)' }], { duration: ms });
+      shadow.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.55)', opacity: .45 }, { transform: 'scale(1)', opacity: 1 }], { duration: ms });
+      Sound.play('hop', 0.4);
+      await sleepMs(ms);
+    }
+    if (UI.tokens[id] !== el) return;
+    el.style.transition = '';
+    UI.dispPos[id] = pl.to;
+    if (S && S.board) renderTokens();                         // settle on the real position (and fan out shared tiles)
+  } finally {
+    delete UI.hopping[id];
+    delete UI.hopPromises[id];
   }
-  if (UI.tokens[id] !== el) return;
-  el.style.transition = '';
-  delete UI.hopping[id];
-  UI.dispPos[id] = pl.to;
-  if (S && S.board) renderTokens();                         // settle on the real position (and fan out shared tiles)
 }
 
 /* ---------- die / overlays ---------- */
@@ -1431,6 +1445,10 @@ document.addEventListener('click', e => {
   else if (e.target === $('galOverlay')) closeGallery();
   if (e.target.closest('[data-heroes]')) openHeroes();
   else if (e.target === $('heroOverlay')) closeHeroes();
+  if (e.target.closest('[data-credits]')) show('credits');
+  if (e.target.closest('[data-credits-back]')) show('menu');
+  if (e.target.closest('[data-howto]')) show('howto');
+  if (e.target.closest('[data-howto-back]')) show('menu');
 });
 $('galClose').onclick = closeGallery;
 $('heroClose').onclick = closeHeroes;

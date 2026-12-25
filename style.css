@@ -84,6 +84,7 @@ h1,h2,h3{margin:0}
 .logo-em{font-size:.65em; vertical-align:middle}
 .tag{margin:10px auto 14px; color:var(--mut); max-width:440px; font-size:15px}
 .feat-chips{display:flex; justify-content:center; flex-wrap:wrap; gap:8px; margin-bottom:18px}
+.menu-tools{display:flex; justify-content:center; flex-wrap:wrap; gap:10px; margin-bottom:14px}
 .fchip{
   font-size:12px; font-weight:600; letter-spacing:.5px; padding:5px 12px; border-radius:999px;
   background:#221e4dcc; border:1px solid #4a43a5; color:var(--acc);
@@ -98,6 +99,8 @@ h1,h2,h3{margin:0}
 /* lobby */
 #screen-lobby{max-width:980px; margin:0 auto}
 .lobby-top{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px}
+.lobby-top .row, .side .row{flex-wrap:wrap}
+.lobby-top .row>*{flex:0 0 auto}
 .code{display:flex; align-items:center; gap:10px}
 .code b{font-size:34px; letter-spacing:6px; color:var(--acc)}
 .lobby-grid{display:grid; grid-template-columns:1fr 1.3fr; gap:14px}
@@ -361,3 +364,33 @@ h1,h2,h3{margin:0}
     max-width:min(100%, 700px, calc((100vh - 40px) * 1.15));
     margin:0 auto;
   }
+
+/* credits */
+.credits-wrap{max-width:720px; margin:12px auto 0; display:grid; gap:14px}
+.credits-top{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap}
+.credits-top h2{font-size:28px; color:var(--acc)}
+.credits-info{text-align:center; display:grid; gap:6px}
+.credits-course{margin:0; font-size:17px; font-weight:600; line-height:1.45}
+.credits-lect{margin:0; font-size:15px; color:var(--mut)}
+.credits-lect b{color:var(--ink); font-weight:600}
+.credits-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
+.credit-card{display:flex; flex-direction:column; align-items:center; text-align:center; gap:12px; padding:18px 16px}
+.credit-photo{
+  width:240px; height:240px; border-radius:16px; padding:4px;
+  background:var(--panel2); border:2px solid #4a43a5; box-shadow:0 6px 16px #0005; overflow:hidden;
+}
+.credit-photo svg,.credit-photo img{width:100%; height:100%; display:block; border-radius:12px; object-fit:cover; object-position:center top}
+.credit-name{font-size:17px; font-weight:600}
+@media(max-width:520px){
+  .credits-grid{grid-template-columns:1fr}
+  .credit-photo{width:min(240px,100%); height:auto; aspect-ratio:1}
+}
+
+/* how to play */
+.howto-list{display:grid; gap:12px}
+.howto-card{display:grid; gap:8px}
+.howto-card h3{font-size:17px; color:var(--acc)}
+.howto-card p{margin:0; font-size:14px; line-height:1.5; color:#e6e2ff}
+.howto-actions{display:flex; flex-wrap:wrap; gap:10px; margin-top:4px}
+.howto-card { text-align: left; }
+.howto-card ul, .howto-card ol { padding-left: 20px; line-height: 1.6; }

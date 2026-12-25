@@ -34,12 +34,18 @@ const Sound = (() => {
   // browser baru mengizinkan musik setelah ada interaksi
   document.addEventListener('pointerdown', startBgm, { once: true });
   document.addEventListener('keydown', startBgm, { once: true });
-  const btn = document.getElementById('btnMute');
-  const label = () => { if (btn) btn.textContent = muted ? '🔇 Suara' : '🔊 Suara'; };
+  const label = () => {
+    document.querySelectorAll('[data-mute], #btnMute').forEach(b => {
+      b.textContent = muted ? '🔇 Suara' : '🔊 Suara';
+    });
+  };
   label();
   document.addEventListener('click', e => {
-    if (e.target.closest('#btnMute')) { toggle(); label(); }
-    else if (e.target.closest('button')) play('click', 0.4);
+    if (e.target.closest('[data-mute], #btnMute')) { toggle(); label(); }
+    else {
+      if (!muted && bgm.paused) startBgm();
+      if (e.target.closest('button')) play('click', 0.4);
+    }
   });
 
   return { play, onEvent };
